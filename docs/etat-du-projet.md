@@ -74,6 +74,28 @@ ont été supprimés le 20/11 avec l'accord du propriétaire.
 
 ## À faire ensuite
 
+**Mise à jour Android lente, faux « terminé »** (signalé le 28/11 par le propriétaire et des
+utilisateurs ; déjà vu en 0.13.0 : 2 ou 3 relances avant de pouvoir installer) :
+- Constat : 0.14.1 sur le Pixel 6 Pro, 83 % en 15 min (~50 ko/s) par le gestionnaire de
+  téléchargement d'Android, puis le téléchargement « fait mine d'être fini » et il a fallu le
+  relancer. Mesure sur le PC, même connexion, même APK arm64 (58 Mo) : **1,8 Mo/s**, le
+  serveur de GitHub (`release-assets.githubusercontent.com`, reprise par plages acceptée)
+  n'est pas en cause.
+- Ce que fait le code (`scripts/android-patch.mjs`, `Updates.download`, `UpdateBridge.watch`,
+  `UpdateDownloadedReceiver`) : `DownloadManager` en un seul flux ; à chaque nouvel essai
+  (échec passager, ou empreinte SHA-256 différente) le fichier est **effacé et repris de
+  zéro** ; un APK abîmé est retéléchargé une fois **sans le dire clairement**, puis abandonné.
+  Le faux « terminé » correspond à ce chemin : fin annoncée, empreinte fausse, relance silencieuse
+  ou erreur « abîmé deux fois ». Non prouvé sur l'appareil : pas de journal (débogage USB
+  inactif le 28/11).
+- Plan : 1) reproduire avec `adb logcat` (DownloadManager, appli) pendant une mise à jour, et
+  comparer avec le même APK téléchargé par le navigateur du téléphone ; 2) remplacer
+  `DownloadManager` par notre propre téléchargement dans un service au premier plan (comme
+  `TransferService`) : reprise par plages (`Range`) au lieu de recommencer à zéro, taille
+  vérifiée avant l'empreinte, plusieurs flux si un seul est lent, avancement et vitesse
+  affichés, message clair à chaque nouvel essai ; 3) essai réel sur le Pixel 6 Pro avec une
+  version plus basse signée avec la clé de publication.
+
 **Ensuite** :
 - Notifications comme WhatsApp, appli fermée (#22, Jimo0x).
 - Lecteur plein écran sur l'écran verrouillé Android, façon Apple Music (option B, 18/11).
