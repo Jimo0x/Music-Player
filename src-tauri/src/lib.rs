@@ -7,6 +7,7 @@ pub mod default_app;
 pub mod duplicates;
 pub mod eq;
 pub mod favorites;
+pub mod immersive;
 pub mod ffmpeg;
 pub mod library;
 pub mod media_controls;
@@ -28,6 +29,7 @@ pub mod transfer;
 pub mod shortcut_icon;
 pub mod state;
 pub mod updater;
+pub mod waveform;
 
 use crate::state::Locked;
 use state::AppState;
@@ -154,6 +156,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::pick_library_folder,
             commands::scan_library,
+            commands::backfill_missing_covers,
             fetch::commands::fetch_availability,
             fetch::commands::fetch_search,
             fetch::commands::fetch_jobs,
@@ -205,12 +208,22 @@ pub fn run() {
             commands::set_appearance,
             commands::import_asset,
             commands::delete_asset,
+            commands::read_asset,
+            commands::track_waveform,
+            commands::list_output_devices,
+            commands::set_output_device,
             commands::add_to_playlist,
             commands::add_tracks_to_playlist,
             commands::remove_from_playlist,
             commands::move_track_in_playlist,
             commands::set_eq_gains,
             commands::get_eq_gains,
+            commands::get_immersive,
+            commands::set_immersive,
+            commands::set_playlist_immersive,
+            commands::set_immersive_context,
+            commands::set_immersive_bypass,
+            commands::set_immersive_lite,
             commands::get_initial_state,
             commands::save_session,
             commands::toggle_favorite,
@@ -218,6 +231,7 @@ pub fn run() {
             commands::remove_duplicates,
             commands::take_opened_file,
             commands::save_backup,
+            commands::save_theme_pack,
             commands::read_backup,
             commands::import_listens,
             commands::get_spectrum,

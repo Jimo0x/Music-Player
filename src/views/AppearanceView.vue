@@ -4,8 +4,16 @@ import { computed, onMounted, ref } from "vue";
 import { renderCrop, type Crop } from "@/lib/imageCrop";
 import { catalogFont, SYSTEM_FONT } from "@/lib/fonts";
 import { FONTS } from "@/lib/fontCatalog";
-import { BUILTIN_THEMES, cloneTheme, contrast, parseHex, parseThemeFile, themeFile, type FontRole, type Theme } from "@/lib/themes";
+import { BUILTIN_THEMES, cloneTheme, contrast, parseHex, parseThemeFile, themeFile, themeVariables, type AdvancedColorKey, type FontRole, type Theme } from "@/lib/themes";
 import { useAppearanceStore, type ButtonShape, type ButtonStyle, type FieldShape, type FieldStyle, type IconStyle, type SchemeMode } from "@/stores/appearance";
+import { parseThemePack } from "@/lib/themePack";
+import { api } from "@/lib/api";
+import { shareFile } from "@/lib/androidMedia";
+import { SEEK_STYLES, type SeekStyle } from "@/lib/seekStyles";
+import SeekBar from "@/components/SeekBar.vue";
+import { ICON_NAMES } from "@/lib/iconPack";
+import { PATTERNS, patternMask, type PatternId, type PatternSettings } from "@/lib/patterns";
+import type { BackdropSource } from "@/lib/backdrop";
 import { useUiStore } from "@/stores/ui";
 import { useBaladeurStore } from "@/stores/baladeur";
 import { SKINS } from "@/lib/baladeur";
@@ -24,7 +32,7 @@ const current = computed(() => appearance.theme);
 const editable = computed(() => !current.value.builtin);
 const themeInput = ref<HTMLInputElement | null>(null);
 // Android : pas de filtre (un .json téléchargé y a souvent un type générique).
-const themeAccept = /Android/i.test(navigator.userAgent) ? undefined : ".json,application/json,text/plain";
+const themeAccept = /Android/i.test(navigator.userAgent) ? undefined : ".mptheme,.json,application/json,text/plain";
 
 // Police des titres de chaque thème, pour l'aperçu « Aa » de sa vignette.
 for (const t of appearance.themes) if (t.fonts?.display) void appearance.loadFont(t.fonts.display);
@@ -82,6 +90,22 @@ const readability = computed(() => {
   return bg && text ? contrast(bg, text) : 21;
 });
 
+// Paquet complet (.mptheme) : le thème et tout le reste de l'apparence, polices et fond joints.
+const exportingPack = ref(false);
+async function exportPack() {
+  exportingPack.value = true;
+  try {
+    const path = await api.saveThemePack(await appearance.exportThemePack(), `Thème ${current.value.name}`);
+    if (!path) return;
+    if (/Android/i.test(navigator.userAgent)) shareFile(path);
+    else ui.notify("Thème complet enregistré : il s'importe avec « Importer un thème »");
+  } catch (e) {
+    ui.notify(`Export impossible : ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    exportingPack.value = false;
+  }
+}
+
 async function copyTheme() {
   try {
     await navigator.clipboard.writeText(themeFile(current.value));
@@ -92,12 +116,23 @@ async function copyTheme() {
 }
 async function pasteTheme() {
   try {
-    importTheme(await navigator.clipboard.readText());
+    await importTheme(await navigator.clipboard.readText());
   } catch {
     ui.notify("Lecture du presse-papiers impossible : importez plutôt un fichier");
   }
 }
-function importTheme(text: string) {
+async function importTheme(text: string) {
+  // Paquet complet (.mptheme) : polices, fond, motif, icônes et styles avec le thème.
+  const pack = parseThemePack(text);
+  if (pack) {
+    try {
+      await appearance.importThemePack(pack);
+      ui.notify(`Thème complet « ${pack.name} » appliqué`);
+    } catch (e) {
+      ui.notify(`Thème impossible à appliquer : ${e instanceof Error ? e.message : String(e)}`);
+    }
+    return;
+  }
   const theme = parseThemeFile(text);
   if (!theme) {
     ui.notify("Ce n'est pas un thème valide");
@@ -110,7 +145,7 @@ async function onThemeFile(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = "";
-  if (file) importTheme(await file.text());
+  if (file) await importTheme(await file.text());
 }
 
 function resetAll() {
@@ -157,6 +192,31 @@ const ICON_STYLES: { id: IconStyle; label: string; vars: Record<string, string> 
 ];
 const SAMPLE_ICONS = ["shuffle", "repeat", "lyrics", "queue", "playlist", "settings"];
 
+// ---- Jeu d'icônes importé (lot 0.12.0) ----
+const iconsInput = ref<HTMLInputElement | null>(null);
+const showIconNames = ref(false);
+const customIconCount = computed(() => Object.keys(s.value.customIcons).length);
+async function onIconFiles(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = [...(input.files ?? [])];
+  input.value = "";
+  if (!files.length) return;
+  const { added, ignored } = await appearance.importIcons(files);
+  if (!added.length) {
+    ui.notify("Aucune icône reconnue : chaque fichier doit porter le nom d'une icône de l'appli (play.svg, playlist.svg…).");
+  } else {
+    ui.notify(`${added.length} icône${added.length > 1 ? "s" : ""} remplacée${added.length > 1 ? "s" : ""}${ignored.length ? ` · ${ignored.length} fichier${ignored.length > 1 ? "s" : ""} ignoré${ignored.length > 1 ? "s" : ""}` : ""}`);
+  }
+}
+async function copyIconNames() {
+  try {
+    await navigator.clipboard.writeText(ICON_NAMES.join("\n"));
+    ui.notify("Liste des noms copiée");
+  } catch {
+    ui.notify("Copie impossible");
+  }
+}
+
 function setButtons(patch: Partial<typeof s.value.buttons>) {
   appearance.settings.buttons = { ...s.value.buttons, ...patch };
   appearance.changed();
@@ -182,6 +242,61 @@ onMounted(async () => {
   }
 });
 const canPin = computed(() => onAndroid && (window.AndroidLook?.canPinShortcut?.() ?? false));
+
+// ---- Arrière-plan (lot 0.12.0) ----
+const BACKDROPS: { id: BackdropSource; label: string }[] = [
+  { id: "none", label: "Aucun" },
+  { id: "image", label: "Mon image" },
+  { id: "artwork", label: "Pochette en cours" },
+];
+const backdropInput = ref<HTMLInputElement | null>(null);
+const backdropBusy = ref(false);
+function chooseBackdrop(id: BackdropSource) {
+  if (id === "image" && !s.value.backdrop.image) backdropInput.value?.click();
+  else appearance.setBackdropSource(id);
+}
+async function onBackdropFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  if (!file.type.startsWith("image/")) {
+    ui.notify("Choisissez une image (JPG, PNG, WebP…).");
+    return;
+  }
+  backdropBusy.value = true;
+  try {
+    await appearance.setBackdropImage(file);
+    ui.notify("Arrière-plan enregistré");
+  } catch (e) {
+    ui.notify(`Image impossible à utiliser : ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    backdropBusy.value = false;
+  }
+}
+function setBackdrop(key: "blur" | "dim" | "x" | "y", event: Event) {
+  const value = +(event.target as HTMLInputElement).value;
+  s.value.backdrop[key] = key === "dim" ? value / 100 : value;
+  appearance.changed();
+}
+
+// ---- Motif du fond (lot 0.12.0) ----
+const PATTERN_CHOICES = [{ id: "none" as PatternId, label: "Aucun" }, ...PATTERNS.map((x) => ({ id: x.id as PatternId, label: x.label }))];
+function patternPreview(id: PatternId) {
+  const mask = patternMask(id, 0.8);
+  if (!mask) return {};
+  return { maskImage: mask.image, WebkitMaskImage: mask.image, maskSize: mask.size, WebkitMaskSize: mask.size };
+}
+function setPattern(change: Partial<PatternSettings>) {
+  Object.assign(s.value.pattern, change);
+  appearance.changed();
+}
+
+// ---- Barre de progression (lot 0.13.0) ----
+function setSeekStyle(id: SeekStyle) {
+  s.value.seekStyle = id;
+  appearance.changed();
+}
 
 type CropPurpose = "avatar" | "pc-icon" | "shortcut";
 const cropping = ref<{ purpose: CropPurpose; url: string } | null>(null);
@@ -249,6 +364,31 @@ async function chooseIcon(id: string) {
   if (onAndroid && !window.confirm("L'icône de l'écran d'accueil va changer. Selon le téléphone, l'appli peut se fermer un instant et son raccourci se déplacer dans la liste des applis.")) return;
   const ok = await appearance.setAppIcon(id);
   ui.notify(ok ? "Icône de l'application changée" : "Ce téléphone n'a pas accepté le changement d'icône");
+}
+
+// Couleurs avancées : facultatives ; « Auto » les rend au calcul à partir des couleurs de base.
+const ADVANCED_FIELDS: { key: AdvancedColorKey; label: string }[] = [
+  { key: "sidebar", label: "Barre latérale" },
+  { key: "bar", label: "Barre du lecteur" },
+  { key: "text2", label: "Texte secondaire" },
+  { key: "success", label: "Réussite" },
+  { key: "danger", label: "Erreur" },
+];
+const advancedOpen = ref(false);
+/** Couleur affichée dans le sélecteur quand rien n'est choisi : celle calculée par le thème. */
+function advancedValue(key: AdvancedColorKey): string {
+  const chosen = current.value.colors[key];
+  if (chosen) return chosen;
+  const vars = themeVariables(current.value);
+  const css = { sidebar: vars["--bg-sidebar"], bar: vars["--bg"], text2: current.value.colors.text, success: "#3cc878", danger: "#ff6b7d" }[key];
+  return /^#[0-9a-f]{6}$/i.test(css ?? "") ? css! : "#808080";
+}
+function resetAdvanced(key: AdvancedColorKey) {
+  const t = current.value;
+  if (t.builtin) return;
+  const colors = { ...t.colors };
+  delete colors[key];
+  appearance.saveTheme({ ...t, colors });
 }
 
 const COLOR_FIELDS: { key: keyof Theme["colors"]; label: string }[] = [
@@ -349,6 +489,7 @@ const VINYL_COLORS: { id: VinylColor; label: string }[] = [
         <button type="button" class="pill pill-ghost" @click="themeInput?.click()">Importer un thème</button>
         <button type="button" class="pill pill-ghost" @click="pasteTheme">Coller un thème</button>
         <button type="button" class="pill pill-ghost" @click="copyTheme">Copier ce thème</button>
+        <button type="button" class="pill pill-ghost" :disabled="exportingPack" @click="exportPack"><Icon name="share" :size="15" /> {{ exportingPack ? "Préparation…" : "Exporter le thème complet" }}</button>
         <input ref="themeInput" type="file" :accept="themeAccept" hidden @change="onThemeFile" />
       </div>
     </section>
@@ -371,6 +512,20 @@ const VINYL_COLORS: { id: VinylColor; label: string }[] = [
         </label>
       </div>
       <p v-if="readability < 4.5" class="warn">Texte peu lisible sur ce fond (contraste {{ readability.toFixed(1) }} : 4,5 conseillé).</p>
+      <button type="button" class="link advanced-toggle" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
+        {{ advancedOpen ? "Masquer les couleurs avancées" : "Couleurs avancées" }}
+      </button>
+      <div v-if="advancedOpen" class="advanced">
+        <p class="muted small">Chaque couleur laissée sur « Auto » est calculée à partir des couleurs ci-dessus.</p>
+        <div class="colors">
+          <div v-for="f in ADVANCED_FIELDS" :key="f.key" class="color">
+            <input type="color" :value="advancedValue(f.key)" :aria-label="f.label" @input="update({}, { [f.key]: ($event.target as HTMLInputElement).value })" />
+            <span>{{ f.label }}</span>
+            <button v-if="current.colors[f.key]" type="button" class="link small" @click="resetAdvanced(f.key)">Remettre en Auto</button>
+            <span v-else class="muted small">Auto</span>
+          </div>
+        </div>
+      </div>
       <label class="slider">
         <span>Arrondi des coins <em>{{ current.radius }} px</em></span>
         <input type="range" min="0" max="20" :value="current.radius" @input="update({ radius: +($event.target as HTMLInputElement).value })" />
@@ -382,6 +537,73 @@ const VINYL_COLORS: { id: VinylColor; label: string }[] = [
       <div class="actions">
         <button type="button" class="pill pill-ghost danger" @click="remove"><Icon name="trash" :size="15" /> Supprimer ce thème</button>
       </div>
+    </section>
+
+    <section class="card">
+      <h2>Arrière-plan</h2>
+      <div class="seg wide" role="radiogroup" aria-label="Arrière-plan">
+        <button v-for="o in BACKDROPS" :key="o.id" type="button" role="radio" :aria-checked="s.backdrop.source === o.id" :class="{ on: s.backdrop.source === o.id }" :disabled="backdropBusy" @click="chooseBackdrop(o.id)">
+          {{ o.label }}
+        </button>
+      </div>
+      <div v-if="s.backdrop.image || s.backdrop.source === 'image'" class="backdrop-pick">
+        <span class="backdrop-thumb" :style="s.backdrop.image ? { backgroundImage: `url(&quot;${appearance.assetUrl(s.backdrop.image)}&quot;)`, backgroundPosition: `${s.backdrop.x}% ${s.backdrop.y}%` } : {}" />
+        <div class="row">
+          <button type="button" class="pill pill-ghost" :disabled="backdropBusy" @click="backdropInput?.click()">
+            <Icon name="image" :size="15" /> {{ backdropBusy ? "Préparation…" : s.backdrop.image ? "Changer l'image" : "Choisir une image" }}
+          </button>
+          <button v-if="s.backdrop.image" type="button" class="pill pill-ghost danger" :disabled="backdropBusy" @click="appearance.clearBackdropImage()">Retirer</button>
+        </div>
+      </div>
+      <template v-if="s.backdrop.source !== 'none'">
+        <label class="slider">
+          <span>Flou <em>{{ s.backdrop.blur }} px</em></span>
+          <input type="range" min="0" max="30" step="1" :value="s.backdrop.blur" @input="setBackdrop('blur', $event)" />
+        </label>
+        <label class="slider">
+          <span>Assombrissement <em>{{ Math.round(s.backdrop.dim * 100) }} %</em></span>
+          <input type="range" min="0" max="90" step="5" :value="Math.round(s.backdrop.dim * 100)" @input="setBackdrop('dim', $event)" />
+        </label>
+        <template v-if="s.backdrop.source === 'image'">
+          <label class="slider">
+            <span>Cadrage horizontal <em>{{ s.backdrop.x }} %</em></span>
+            <input type="range" min="0" max="100" step="1" :value="s.backdrop.x" @input="setBackdrop('x', $event)" />
+          </label>
+          <label class="slider">
+            <span>Cadrage vertical <em>{{ s.backdrop.y }} %</em></span>
+            <input type="range" min="0" max="100" step="1" :value="s.backdrop.y" @input="setBackdrop('y', $event)" />
+          </label>
+        </template>
+        <p class="muted small">
+          Un voile de la couleur du thème garde le texte lisible : augmentez l'assombrissement si une image claire gêne la lecture. En affichage léger, le flou est retiré
+          pour ménager le téléphone.
+        </p>
+      </template>
+      <input ref="backdropInput" type="file" accept="image/*" hidden @change="onBackdropFile" />
+    </section>
+
+    <section class="card">
+      <h2>Motif</h2>
+      <div class="patterns" role="radiogroup" aria-label="Motif du fond">
+        <button v-for="o in PATTERN_CHOICES" :key="o.id" type="button" role="radio" class="pattern-choice" :class="{ on: s.pattern.id === o.id }" :aria-checked="s.pattern.id === o.id" @click="setPattern({ id: o.id })">
+          <span class="pattern-sample"><span v-if="o.id !== 'none'" class="pattern-fill" :style="patternPreview(o.id)" /></span>
+          <span class="pattern-label">{{ o.label }}</span>
+        </button>
+      </div>
+      <template v-if="s.pattern.id !== 'none'">
+        <label class="slider">
+          <span>Intensité <em>{{ Math.round(s.pattern.opacity * 100) }} %</em></span>
+          <input type="range" min="2" max="40" step="1" :value="Math.round(s.pattern.opacity * 100)" @input="setPattern({ opacity: +($event.target as HTMLInputElement).value / 100 })" />
+        </label>
+        <label class="slider">
+          <span>Taille <em>× {{ s.pattern.scale.toFixed(1) }}</em></span>
+          <input type="range" min="5" max="30" step="1" :value="Math.round(s.pattern.scale * 10)" @input="setPattern({ scale: +($event.target as HTMLInputElement).value / 10 })" />
+        </label>
+        <div class="seg" role="radiogroup" aria-label="Couleur du motif">
+          <button type="button" role="radio" :aria-checked="s.pattern.color === 'text'" :class="{ on: s.pattern.color === 'text' }" @click="setPattern({ color: 'text' })">Couleur du texte</button>
+          <button type="button" role="radio" :aria-checked="s.pattern.color === 'accent'" :class="{ on: s.pattern.color === 'accent' }" @click="setPattern({ color: 'accent' })">Couleur d'accent</button>
+        </div>
+      </template>
     </section>
 
     <section class="card">
@@ -455,6 +677,17 @@ const VINYL_COLORS: { id: VinylColor; label: string }[] = [
     </section>
 
     <section class="card">
+      <h2>Barre de progression</h2>
+      <p class="muted small">Sur l'écran « À l'écoute ». La forme d'onde est celle du vrai morceau, calculée une fois puis gardée.</p>
+      <div class="seek-styles" role="radiogroup" aria-label="Style de la barre de progression">
+        <button v-for="o in SEEK_STYLES" :key="o.id" type="button" role="radio" class="seek-style" :class="{ on: s.seekStyle === o.id }" :aria-checked="s.seekStyle === o.id" @click="setSeekStyle(o.id)">
+          <span class="seek-demo"><SeekBar variant="hero" :look="o.id" :preview="0.42" /></span>
+          <span class="seek-label">{{ o.label }}</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>Icônes</h2>
       <div class="icon-styles">
         <button v-for="o in ICON_STYLES" :key="o.id" type="button" class="icon-style" :class="{ on: s.icons === o.id }" :style="o.vars" :aria-pressed="s.icons === o.id" @click="setIcons(o.id)">
@@ -462,6 +695,22 @@ const VINYL_COLORS: { id: VinylColor; label: string }[] = [
           <span class="icon-label">{{ o.label }}</span>
         </button>
       </div>
+      <h3 class="sub">Mon jeu d'icônes</h3>
+      <p class="muted small">
+        Importez des fichiers SVG nommés comme les icônes de l'appli (play.svg, pause.svg, playlist.svg…) : chacun remplace l'icône du même nom, les autres restent.
+        Les couleurs suivent le thème ; tout ce qui n'est pas un dessin (scripts, styles, liens, images) est retiré.
+      </p>
+      <p v-if="customIconCount" class="small">{{ customIconCount }} icône{{ customIconCount > 1 ? "s" : "" }} remplacée{{ customIconCount > 1 ? "s" : "" }} sur {{ ICON_NAMES.length }}.</p>
+      <div class="row">
+        <button type="button" class="pill pill-ghost" @click="iconsInput?.click()"><Icon name="import" :size="15" /> Importer des icônes (.svg)</button>
+        <button v-if="customIconCount" type="button" class="pill pill-ghost danger" @click="appearance.clearIcons()">Revenir aux icônes d'origine</button>
+        <button type="button" class="link" :aria-expanded="showIconNames" @click="showIconNames = !showIconNames">{{ showIconNames ? "Masquer les noms" : "Voir les noms des icônes" }}</button>
+      </div>
+      <div v-if="showIconNames" class="icon-names">
+        <span v-for="n in ICON_NAMES" :key="n" class="icon-name" :class="{ mine: s.customIcons[n] }"><Icon :name="n" :size="16" /> {{ n }}</span>
+        <button type="button" class="link small" @click="copyIconNames">Copier la liste</button>
+      </div>
+      <input ref="iconsInput" type="file" accept=".svg,image/svg+xml" multiple hidden @change="onIconFiles" />
     </section>
 
     <section class="card">
@@ -688,6 +937,16 @@ h2 {
 }
 .field input:focus {
   box-shadow: 0 0 0 2px var(--accent);
+}
+.advanced-toggle {
+  display: inline-block;
+  margin: 4px 0 10px;
+}
+.advanced {
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  border-radius: var(--radius);
+  background: rgba(var(--fg-rgb), 0.04);
 }
 .colors {
   display: flex;
@@ -951,6 +1210,121 @@ h2 {
 }
 .profile-fields .field {
   margin: 0;
+}
+.sub {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: 14px;
+}
+.icon-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: var(--space-3);
+}
+.icon-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(var(--fg-rgb), 0.05);
+  font-size: 12px;
+  font-family: ui-monospace, monospace;
+  user-select: text;
+}
+.icon-name.mine {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.seek-styles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-2);
+}
+.seek-style {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: rgba(var(--fg-rgb), 0.04);
+  color: var(--text);
+  font: inherit;
+}
+.seek-style.on {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.seek-demo {
+  display: flex;
+  align-items: center;
+  height: 64px;
+  padding: 0 14px;
+  border-radius: calc(var(--radius) * 0.7);
+  /* Les barres de « À l'écoute » sont faites pour un fond sombre (la pochette floutée). */
+  background: linear-gradient(135deg, #1a1430, #0b0b14);
+  --visual: var(--accent);
+}
+.seek-demo > * {
+  flex: 1;
+}
+.seek-label {
+  font-size: 12px;
+  text-align: center;
+}
+.patterns {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.pattern-choice {
+  display: grid;
+  gap: 6px;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: rgba(var(--fg-rgb), 0.04);
+  color: var(--text);
+  font: inherit;
+}
+.pattern-choice.on {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.pattern-sample {
+  position: relative;
+  height: 46px;
+  border-radius: calc(var(--radius) * 0.7);
+  background: var(--bg-content);
+  overflow: hidden;
+}
+.pattern-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--text);
+  opacity: 0.45;
+  mask-repeat: repeat;
+  -webkit-mask-repeat: repeat;
+}
+.pattern-label {
+  font-size: 12px;
+  text-align: center;
+}
+.backdrop-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+.backdrop-thumb {
+  flex: none;
+  width: 96px;
+  height: 60px;
+  border-radius: var(--radius);
+  background-color: rgba(var(--fg-rgb), 0.08);
+  background-size: cover;
+  box-shadow: inset 0 0 0 1px var(--separator);
 }
 .row {
   display: flex;

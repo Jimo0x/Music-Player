@@ -133,6 +133,61 @@ pub fn scan_library(app: AppHandle, root: String) -> Result<Vec<Track>, String> 
     run_scan(&app, &root)
 }
 
+#[derive(Clone, Serialize)]
+struct CoverBackfillProgress {
+    done: u64,
+    total: u64,
+    found: u64,
+}
+
+/// Recherche une pochette pour les morceaux qui n'en ont pas (importés, ou téléchargés avant
+/// le correctif #25) : même recherche que la page Télécharger (titre et artiste), vignette du
+/// premier résultat embarquée dans le fichier déjà présent dans la bibliothèque, sans rien
+/// retélécharger. Avancement en événements « cover-backfill-progress » ; bibliothèque relue et
+/// mise en cache à la fin pour les morceaux retouchés. Renvoie le nombre de pochettes trouvées.
+#[tauri::command(async)]
+pub fn backfill_missing_covers(app: AppHandle) -> Result<u64, String> {
+    let state = app.state::<AppState>();
+    if state.backfilling_covers.swap(true, Ordering::SeqCst) {
+        return Err("Une recherche de pochettes est déjà en cours.".to_string());
+    }
+    struct Done<'a>(&'a std::sync::atomic::AtomicBool);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = Done(&state.backfilling_covers);
+
+    let missing: Vec<Track> = state.library.locked().iter().filter(|t| !t.has_cover && t.damage.is_none()).cloned().collect();
+    let total = missing.len() as u64;
+    let mut found = 0u64;
+    for (i, track) in missing.iter().enumerate() {
+        let _ = app.emit("cover-backfill-progress", CoverBackfillProgress { done: i as u64, total, found });
+        if library::backfill_cover(track).is_ok() {
+            found += 1;
+        }
+    }
+    let _ = app.emit("cover-backfill-progress", CoverBackfillProgress { done: total, total, found });
+
+    if found > 0 {
+        let tracks = {
+            let mut library = state.library.locked();
+            for track in library.iter_mut().filter(|t| !t.has_cover) {
+                if let Some(fresh) = library::read_track(Path::new(&track.path)) {
+                    *track = fresh;
+                }
+            }
+            library.clone()
+        };
+        if let Some(root) = state.library_root.locked().clone() {
+            let _ = library::save_cache(&state.library_cache_path(), &root, &tracks);
+        }
+        let _ = app.emit("library-updated", &tracks);
+    }
+    Ok(found)
+}
+
 /// Ouvre un fichier audio donné par le système (« Ouvrir avec Music Player ») : lu tout de
 /// suite, et ajouté à la bibliothèque s'il n'y était pas encore. Les archives de partage
 /// (`.mpshare`) passent par `import_share_bundle` à la place (voir `App.vue::openFile`,
@@ -738,6 +793,27 @@ pub fn delete_asset(state: State<AppState>, name: String) -> Result<(), String> 
     crate::appearance::remove(&state.data_dir, &name)
 }
 
+/// Forme d'onde d'un morceau de la bibliothèque (barre de progression « forme d'onde ») : le
+/// chemin vient de la bibliothèque, jamais de l'interface.
+#[tauri::command(async)]
+pub fn track_waveform(state: State<'_, AppState>, track_id: String) -> Result<Vec<u8>, String> {
+    let path = state
+        .library
+        .locked()
+        .iter()
+        .find(|t| t.id == track_id)
+        .map(|t| PathBuf::from(&t.path))
+        .ok_or("Morceau introuvable.")?;
+    crate::waveform::waveform(&state.data_dir, &path)
+}
+
+/// Contenu d'un fichier importé, en base64 (paquet de thème : polices et image jointes).
+#[tauri::command(async)]
+pub fn read_asset(state: State<'_, AppState>, name: String) -> Result<String, String> {
+    use base64::Engine;
+    crate::appearance::read(&state.data_dir, &name).map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
 #[tauri::command]
 pub fn add_to_playlist(
     state: State<AppState>,
@@ -1087,6 +1163,36 @@ pub fn save_backup(app: AppHandle, json: String, name: String) -> Result<Option<
     Ok(Some(dest.to_string_lossy().to_string()))
 }
 
+/// Paquet de thème complet (couleurs, polices importées, fond, motif, icônes), lot 0.12.0.
+pub const THEME_PACK_EXTENSION: &str = "mptheme";
+const THEME_PACK_MAX: usize = 60 * 1024 * 1024;
+
+/// Le texte est-il un paquet de thème plausible (JSON, bon format, taille raisonnable) ? Le
+/// contenu détaillé est vérifié par l'interface à l'import.
+fn valid_theme_pack(json: &str) -> Result<(), String> {
+    if json.len() > THEME_PACK_MAX {
+        return Err("Thème trop volumineux (60 Mo au plus).".into());
+    }
+    let value: serde_json::Value = serde_json::from_str(json).map_err(|_| "Thème invalide.".to_string())?;
+    if value.get("format").and_then(|f| f.as_str()) != Some("music-player-theme-pack") {
+        return Err("Ce fichier n'est pas un thème Music Player.".into());
+    }
+    Ok(())
+}
+
+/// Écrit un paquet de thème préparé par l'interface ; ordinateur : « Enregistrer sous »,
+/// Android : dans le cache, partagé ensuite par la feuille de partage. `None` : annulé.
+#[tauri::command(async)]
+pub fn save_theme_pack(app: AppHandle, json: String, name: String) -> Result<Option<String>, String> {
+    valid_theme_pack(&json)?;
+    let file = bundle_filename(&name).replace(&format!(".{}", sharing::EXTENSION), &format!(".{THEME_PACK_EXTENSION}"));
+    let Some(dest) = pick_save_path_as(&app, &file, "Thème Music Player", THEME_PACK_EXTENSION) else {
+        return Ok(None);
+    };
+    std::fs::write(&dest, json).map_err(|e| e.to_string())?;
+    Ok(Some(dest.to_string_lossy().to_string()))
+}
+
 /// Contenu d'une sauvegarde ouverte avec l'appli (« Ouvrir avec Music Player »).
 /// Image à partager (carte de paroles, récap) : posée dans le cache de l'appli, où la feuille de
 /// partage d'Android va la chercher. Effacée avec les autres partages au bout d'un jour.
@@ -1335,13 +1441,14 @@ fn remote_send_parts(
     let group = uuid::Uuid::new_v4().simple().to_string();
     let count = parts.len();
     let tracks: usize = parts.iter().map(Vec::len).sum();
+    let lyrics_dir = app.state::<AppState>().lyrics_dir();
     std::thread::spawn(move || {
         let mut first = Some(pending);
         let result = (|| -> Result<(), String> {
             for (i, part) in parts.iter().enumerate() {
                 crate::transfer::cancelled(&cancel)?;
                 let path = dir.join(format!("{group}-{i}.{}", sharing::EXTENSION));
-                let prepared = sharing::export_playlist_part(&path, &name, theme.clone(), part)
+                let prepared = sharing::export_playlist_part(&path, &name, theme.clone(), part, Some(&lyrics_dir))
                     .and_then(|()| std::fs::metadata(&path).map(|m| m.len()).map_err(|e| e.to_string()));
                 let size = match prepared {
                     Ok(size) => size,
@@ -1621,15 +1728,102 @@ pub fn import_share_bundle(app: AppHandle, path: String) -> Result<ImportResult,
 // ---------------------------------------------------------------------
 
 #[tauri::command]
-pub fn set_eq_gains(state: State<AppState>, gains: [f32; 3]) -> Result<(), String> {
-    let clamped = gains.map(|g| g.clamp(-12.0, 12.0));
-    *state.eq_gains.locked() = clamped;
+pub fn set_eq_gains(state: State<AppState>, gains: Vec<f32>) -> Result<(), String> {
+    let gains = crate::eq::gains_from_values(&gains).ok_or("Réglage de l'égaliseur invalide.")?;
+    *state.eq_gains.locked() = gains;
     Ok(())
 }
 
+/// Sorties audio du système et celle choisie (`None` : celle du système).
+#[derive(Debug, Serialize)]
+pub struct OutputDevices {
+    pub devices: Vec<String>,
+    pub chosen: Option<String>,
+}
+
+#[tauri::command(async)]
+pub fn list_output_devices() -> OutputDevices {
+    OutputDevices { devices: crate::audio::output_devices(), chosen: crate::audio::output_choice() }
+}
+
+/// Change de sortie audio (le morceau reprend au même endroit) et la retient.
 #[tauri::command]
-pub fn get_eq_gains(state: State<AppState>) -> [f32; 3] {
+pub fn set_output_device(state: State<AppState>, name: Option<String>) -> Result<(), String> {
+    crate::audio::set_output_choice(name, true);
+    persist_session(&state).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_eq_gains(state: State<AppState>) -> crate::eq::Gains {
     *state.eq_gains.locked()
+}
+
+// ---------------------------------------------------------------------
+// Mode immersif (rotation 8D, acoustique de salle)
+// ---------------------------------------------------------------------
+
+/// Applique au son les réglages qui valent maintenant (playlist en cours ou globaux).
+fn publish_immersive(state: &State<AppState>) -> crate::immersive::ImmersiveProfiles {
+    let profiles = state.immersive.locked().clone();
+    crate::immersive::publish(profiles.effective());
+    profiles
+}
+
+#[tauri::command]
+pub fn get_immersive(state: State<AppState>) -> crate::immersive::ImmersiveProfiles {
+    state.immersive.locked().clone()
+}
+
+/// Réglages globaux (ceux de toutes les écoutes hors playlist qui a sa propre ambiance).
+#[tauri::command]
+pub fn set_immersive(state: State<AppState>, settings: crate::immersive::ImmersiveSettings) -> crate::immersive::ImmersiveProfiles {
+    state.immersive.locked().global = settings.sanitized();
+    publish_immersive(&state)
+}
+
+/// Ambiance propre à une playlist ; `None` : la playlist suit les réglages globaux.
+#[tauri::command]
+pub fn set_playlist_immersive(
+    state: State<AppState>,
+    playlist_id: String,
+    settings: Option<crate::immersive::ImmersiveSettings>,
+) -> Result<crate::immersive::ImmersiveProfiles, String> {
+    if playlist_id.trim().is_empty() {
+        return Err("Playlist inconnue.".to_string());
+    }
+    {
+        let mut profiles = state.immersive.locked();
+        match settings {
+            Some(s) => {
+                profiles.playlists.insert(playlist_id, s.sanitized());
+            }
+            None => {
+                profiles.playlists.remove(&playlist_id);
+            }
+        }
+    }
+    let profiles = publish_immersive(&state);
+    let _ = persist_session(&state);
+    Ok(profiles)
+}
+
+/// Playlist d'où vient la lecture lancée (`None` : ailleurs que dans une playlist).
+#[tauri::command]
+pub fn set_immersive_context(state: State<AppState>, playlist_id: Option<String>) -> crate::immersive::ImmersiveProfiles {
+    state.immersive.locked().context = playlist_id.filter(|id| !id.trim().is_empty());
+    publish_immersive(&state)
+}
+
+/// « Comparer » maintenu : son sans effet, réglages gardés.
+#[tauri::command]
+pub fn set_immersive_bypass(on: bool) {
+    crate::immersive::set_bypass(on);
+}
+
+/// Mode léger de l'appli : réverbération allégée.
+#[tauri::command]
+pub fn set_immersive_lite(on: bool) {
+    crate::immersive::set_lite(on);
 }
 
 // ---------------------------------------------------------------------
@@ -1644,7 +1838,7 @@ pub struct InitialState {
     pub current_track: Option<Track>,
     pub position_secs: f64,
     pub volume: f32,
-    pub eq_gains: [f32; 3],
+    pub eq_gains: crate::eq::Gains,
     pub playlists: Vec<Playlist>,
     /// Identifiants des morceaux aimés.
     pub favorites: Vec<String>,
@@ -1711,6 +1905,8 @@ pub fn persist_session(state: &State<AppState>) -> std::io::Result<()> {
         shuffle: queue.shuffle_enabled(),
         repeat: queue.repeat(),
         eq_gains: *state.eq_gains.locked(),
+        output_device: crate::audio::output_choice(),
+        immersive: state.immersive.locked().clone(),
     };
     session.save(&state.session_path())
 }
@@ -1730,6 +1926,9 @@ pub fn restore_state(state: &AppState, data_dir: &Path) -> Option<String> {
     let session = SessionState::load(&PathBuf::from(data_dir).join("session.json"));
     *state.volume.locked() = session.volume;
     *state.eq_gains.locked() = session.eq_gains;
+    crate::immersive::publish(session.immersive.effective());
+    *state.immersive.locked() = session.immersive.clone();
+    crate::audio::set_output_choice(session.output_device.clone(), session.output_device.is_some());
 
     if let Some(root) = &session.library_root {
         let cached = library::load_cache(&state.library_cache_path(), root).unwrap_or_default();
@@ -1802,3 +2001,18 @@ mod resume_tests {
         assert!(PartsResume::load(&file, &code).is_none(), "trop ancienne");
     }
 }
+ verif-ne-pas-fusionner
+
+
+#[cfg(test)]
+mod theme_pack_tests {
+    use super::valid_theme_pack;
+
+    #[test]
+    fn only_a_theme_pack_is_saved() {
+        assert!(valid_theme_pack(r#"{"format":"music-player-theme-pack","version":1}"#).is_ok());
+        assert!(valid_theme_pack(r#"{"format":"autre"}"#).is_err());
+        assert!(valid_theme_pack("pas du json").is_err());
+    }
+}
+ main

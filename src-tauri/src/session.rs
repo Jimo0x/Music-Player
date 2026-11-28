@@ -16,8 +16,16 @@ pub struct SessionState {
     pub volume: f32,
     pub shuffle: bool,
     pub repeat: RepeatMode,
-    /// Gains en dB des 3 bandes de l'égaliseur : [basses, médiums, aigus].
-    pub eq_gains: [f32; 3],
+    /// Gains en dB des 10 bandes de l'égaliseur (32 Hz à 16 kHz). Une session d'une version à
+    /// 3 bandes [basses, médiums, aigus] est convertie à la lecture.
+    #[serde(default, deserialize_with = "crate::eq::deserialize_gains")]
+    pub eq_gains: crate::eq::Gains,
+    /// Sortie audio choisie (nom du périphérique), `None` : celle du système.
+    #[serde(default)]
+    pub output_device: Option<String>,
+    /// Mode immersif (0.14.0) : réglages globaux et par playlist.
+    #[serde(default)]
+    pub immersive: crate::immersive::ImmersiveProfiles,
 }
 
 impl Default for SessionState {
@@ -30,7 +38,9 @@ impl Default for SessionState {
             volume: 1.0,
             shuffle: false,
             repeat: RepeatMode::Off,
-            eq_gains: [0.0, 0.0, 0.0],
+            eq_gains: [0.0; crate::eq::BANDS],
+            output_device: None,
+            immersive: Default::default(),
         }
     }
 }
@@ -68,6 +78,7 @@ impl SessionState {
                 0.0
             };
         }
+        self.immersive = std::mem::take(&mut self.immersive).sanitized();
         self.queue.retain(|track| !track.trim().is_empty());
         if self
             .current_track_id
@@ -130,11 +141,18 @@ mod tests {
             volume: 0.6,
             shuffle: true,
             repeat: RepeatMode::All,
-            eq_gains: [3.0, -2.0, 1.5],
+            eq_gains: crate::eq::from_three([3.0, -2.0, 1.5]),
+            output_device: Some("Casque (USB)".to_string()),
+            immersive: crate::immersive::ImmersiveProfiles {
+                global: crate::immersive::ImmersiveSettings { enabled: true, room: true, ..Default::default() },
+                playlists: [("p1".to_string(), crate::immersive::ImmersiveSettings { speed: 20.0, ..Default::default() })].into(),
+                context: Some("p1".to_string()),
+            },
         };
         state.save(&path).unwrap();
 
         let reloaded = SessionState::load(&path);
+        assert_eq!(reloaded.immersive, state.immersive);
         assert_eq!(reloaded.library_root, state.library_root);
         assert_eq!(reloaded.queue, state.queue);
         assert_eq!(reloaded.current_track_id, state.current_track_id);
@@ -142,6 +160,7 @@ mod tests {
         assert_eq!(reloaded.volume, state.volume);
         assert_eq!(reloaded.shuffle, state.shuffle);
         assert_eq!(reloaded.repeat, state.repeat);
+        assert_eq!(reloaded.output_device, state.output_device);
         assert_eq!(reloaded.eq_gains, state.eq_gains);
     }
 
@@ -168,6 +187,6 @@ mod tests {
         assert!(state.current_track_id.is_none());
         assert_eq!(state.position_secs, 0.0);
         assert_eq!(state.volume, 1.0);
-        assert_eq!(state.eq_gains, [-12.0, 0.0, 12.0]);
+        assert_eq!(state.eq_gains, crate::eq::from_three([-12.0, 0.0, 12.0]));
     }
 }

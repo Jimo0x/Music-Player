@@ -703,6 +703,66 @@ pub fn embedded_lyrics(path: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Pochette manquante retrouvée après coup (#25, suite : morceaux déjà en bibliothèque avant
+/// ce correctif, ou téléchargés avant lui). Même recherche que la page Télécharger (titre et
+/// artiste), vignette YouTube du premier résultat embarquée directement dans le fichier déjà
+/// présent : ne retélécharge pas le son, et ne touche à rien si aucune vignette n'est trouvée.
+pub fn backfill_cover(track: &Track) -> Result<(), String> {
+    let query = if track.artist.is_empty() || track.artist == UNKNOWN_ARTIST {
+        track.title.clone()
+    } else {
+        format!("{} {}", track.artist, track.title)
+    };
+    let results = crate::fetch::ytdlp::search_songs(&query).map_err(|error| error.to_string())?;
+    let thumbnail = results
+        .into_iter()
+        .find_map(|r| r.thumbnail)
+        .ok_or_else(|| "Aucune vignette trouvée pour ce morceau.".to_string())?;
+    let bytes = fetch_thumbnail(&thumbnail)?;
+    embed_cover(Path::new(&track.path), &bytes)
+}
+
+/// Vignette YouTube (`i.ytimg.com`), quelques dizaines de Ko en général : limite large par
+/// prudence plutôt que pour un vrai besoin.
+fn fetch_thumbnail(url: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build().into();
+    let mut response = agent
+        .get(url)
+        .header("User-Agent", "MusicPlayer (https://github.com/LoickAmg/Music-Player)")
+        .call()
+        .map_err(|error| error.to_string())?;
+    if response.status().as_u16() != 200 {
+        return Err(format!("La vignette a répondu {}.", response.status().as_u16()));
+    }
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .with_config()
+        .limit(2 * 1024 * 1024)
+        .reader()
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+/// Écrit la pochette dans l'étiquette principale du fichier (créée si le fichier n'en avait
+/// aucune), en plus de ce qui s'y trouve déjà.
+fn embed_cover(path: &Path, data: &[u8]) -> Result<(), String> {
+    use lofty::config::WriteOptions;
+    use lofty::picture::{MimeType, Picture, PictureType};
+    use lofty::tag::Tag;
+
+    let mut tagged = lofty::read_from_path(path).map_err(|error| error.to_string())?;
+    if tagged.primary_tag().is_none() {
+        let kind = tagged.primary_tag_type();
+        tagged.insert_tag(Tag::new(kind));
+    }
+    let tag = tagged.primary_tag_mut().ok_or_else(|| "Étiquette introuvable après création.".to_string())?;
+    tag.push_picture(Picture::new_unchecked(PictureType::CoverFront, Some(MimeType::Jpeg), None, data.to_vec()));
+    tagged.save_to_path(path, WriteOptions::default()).map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod video_title_tests {
     use super::{tidy_video_title, Track, UNKNOWN_ALBUM, UNKNOWN_ARTIST};

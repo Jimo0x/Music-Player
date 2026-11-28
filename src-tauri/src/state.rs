@@ -30,9 +30,14 @@ pub struct AppState {
     pub library_root: Mutex<Option<String>>,
     /// Vrai pendant un scan (au démarrage ou demandé) : évite deux scans simultanés.
     pub scanning: AtomicBool,
+    /// Vrai pendant une recherche de pochettes manquantes (#25) : évite deux passages
+    /// simultanés (et le scan, en même temps, sur les mêmes fichiers).
+    pub backfilling_covers: AtomicBool,
     pub playlists: Mutex<PlaylistStore>,
     pub favorites: Mutex<FavoritesStore>,
     pub eq_gains: EqGains,
+    /// Mode immersif : réglages globaux, par playlist, et playlist de la lecture en cours.
+    pub immersive: Mutex<crate::immersive::ImmersiveProfiles>,
     pub volume: Mutex<f32>,
     /// Position (s) où reprendre le morceau en cours quand aucun n'est encore chargé dans le
     /// moteur : celle de la dernière session au démarrage, ou un saut demandé avant lecture.
@@ -47,7 +52,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(data_dir: PathBuf) -> Self {
-        let eq_gains = new_eq_gains([0.0, 0.0, 0.0]);
+        let eq_gains = new_eq_gains([0.0; crate::eq::BANDS]);
         // En test, moteur muet : pas de sortie son ouverte pour chaque état créé.
         #[cfg(not(test))]
         let audio = AudioHandle::spawn(eq_gains.clone());
@@ -59,9 +64,11 @@ impl AppState {
             library: Mutex::new(Vec::new()),
             library_root: Mutex::new(None),
             scanning: AtomicBool::new(false),
+            backfilling_covers: AtomicBool::new(false),
             playlists: Mutex::new(PlaylistStore::default()),
             favorites: Mutex::new(FavoritesStore::default()),
             eq_gains,
+            immersive: Mutex::new(crate::immersive::ImmersiveProfiles::default()),
             volume: Mutex::new(1.0),
             resume_at: Mutex::new(0.0),
             data_dir,
