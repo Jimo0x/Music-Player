@@ -2001,6 +2001,8 @@ mod resume_tests {
         assert!(PartsResume::load(&file, &code).is_none(), "trop ancienne");
     }
 }
+ correctif/partage-par-code
+
 
 #[cfg(test)]
 mod theme_pack_tests {
@@ -2013,3 +2015,4 @@ mod theme_pack_tests {
         assert!(valid_theme_pack("pas du json").is_err());
     }
 }
+ main
