@@ -98,7 +98,20 @@ utilisateurs ; déjà vu en 0.13.0 : 2 ou 3 relances avant de pouvoir installer)
 
 **Ensuite** :
 - Notifications comme WhatsApp, appli fermée (#22, Jimo0x).
-- Lecteur plein écran sur l'écran verrouillé Android, façon Apple Music (option B, 18/11).
+- **Lecteur plein écran sur l'écran verrouillé Android** (option B, 18/11) : **codé le 28/11**,
+  non publié (prochaine version de lot, 0.15.0). Option « Écran verrouillé » dans les Réglages,
+  désactivée d'office. Écran éteint avec un morceau chargé : une notification plein écran (seul
+  lancement d'activité permis depuis l'arrière-plan, `BAL_ALLOW_PENDING_INTENT`) ouvre
+  `LockPlayerActivity` derrière l'écran noir ; au réveil, il s'affiche par-dessus l'écran
+  verrouillé : heure, date, pochette (fond flouté ; dégradé bleu et note sans pochette), titre,
+  artiste, avancement réglable, précédent / lecture-pause / suivant, pochette en retrait en pause.
+  Rien d'autre de l'appli n'y est accessible ; glisser vers le haut ou retour demande le
+  déverrouillage au système. Se ferme au déverrouillage, si l'écran se rallume sans verrou, ou
+  quand plus rien n'est chargé. Android 14+ : autorisation « notifications plein écran » à
+  donner (bouton dans le réglage). Code : `LockPlayer.kt` généré par `scripts/android-patch.mjs`,
+  `LockScreenSection.vue`. Essayé sur l'émulateur Android 14 (lancement écran éteint, affichage
+  par-dessus l'écran de verrouillage, pause, lecture, saut, déverrouillage) ; **pas encore sur
+  le Pixel 6 Pro** (Android 17 : autorisation à donner à la main).
 - Vérifications sur de vrais appareils (liste plus bas).
 - Traduction Français / English / langue du système (#23, Jimo0x).
 - Revue de sécurité, puis optimisation poussée.
