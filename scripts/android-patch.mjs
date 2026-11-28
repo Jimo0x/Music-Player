@@ -19,6 +19,7 @@
 // - personnalisation : icône de l'écran d'accueil au choix (une « activity-alias » par
 //   icône dessinée, une seule active), raccourci épinglé avec une photo de l'utilisateur,
 //   mode sombre du téléphone transmis à la page (window.AndroidLook) ;
+// - lecteur plein écran sur l'écran verrouillé (option, LockPlayer.kt) ;
 // - téléchargement sur téléphone : Python (Chaquopy) et notre module mp_ytdlp.py, appelés
 //   depuis Rust par JNI (YtDlpBridge, fetch/android.rs) ; yt-dlp lui-même est téléchargé et mis
 //   à jour par l'appli (fetch/ytdlp_zip.rs).
@@ -70,6 +71,9 @@ const permissions = [
   // Notifications instantanées (option) : messages des proches appli fermée (ProchesService).
   '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />',
   '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+  // Lecteur sur l'écran verrouillé (option) : notification plein écran, seul moyen permis
+  // d'ouvrir l'activité depuis l'arrière-plan quand l'écran s'éteint.
+  '<uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />',
   '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
   '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />',
   // Partage à proximité : sans ce verrou, la plupart des téléphones ignorent les annonces
@@ -88,6 +92,15 @@ if (!manifest.includes(".MediaService")) {
   manifest = manifest.replace(
     /<\/application>/,
     `    <service android:name="${pkg}.MediaService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n    </application>`,
+  );
+}
+if (!manifest.includes(".LockPlayerActivity")) {
+  // Tâche à part (taskAffinity vide), hors des applis récentes : au déverrouillage, on revient
+  // à ce qui était à l'écran, pas forcément à Music Player.
+  manifest = manifest.replace(
+    /<\/application>/,
+    `    <activity android:name="${pkg}.LockPlayerActivity" android:exported="false" android:showWhenLocked="true" android:turnScreenOn="false" android:excludeFromRecents="true" android:taskAffinity="" android:launchMode="singleTask" android:screenOrientation="portrait" android:theme="@android:style/Theme.Material.NoActionBar" />
+    </application>`,
   );
 }
 if (!manifest.includes(".ProchesService")) {
@@ -359,6 +372,7 @@ ${edgeToEdge ? "    enableEdgeToEdge()\n" : ""}    super.onCreate(savedInstanceS
     webView.addJavascriptInterface(DeleteBridge(this), "AndroidFiles")
     webView.addJavascriptInterface(AvisBridge(applicationContext), "AndroidAvis")
     webView.addJavascriptInterface(ProchesBridge(applicationContext), "AndroidProches")
+    webView.addJavascriptInterface(LockScreenBridge(this), "AndroidLockScreen")
     // Retour : page précédente de l'interface ; à la racine, l'appli passe en arrière-plan
     // (comme la touche d'accueil) au lieu de se fermer et de couper la musique.
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -523,8 +537,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
@@ -565,10 +581,24 @@ class MediaService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var instance: MediaService? = null
     private var info: NowPlayingInfo? = null
+    /** Moment (horloge depuis le démarrage) où la position du morceau était juste. */
+    private var infoAt = 0L
+    private val listeners = mutableListOf<() -> Unit>()
+
+    /** Morceau chargé et moment de sa position, ou null (lecteur de l'écran verrouillé). */
+    fun current(): Pair<NowPlayingInfo, Long>? = info?.let { it to infoAt }
+
+    fun addListener(listener: () -> Unit) = main.post { listeners.add(listener) }
+
+    fun removeListener(listener: () -> Unit) = main.post { listeners.remove(listener) }
+
+    private fun changed() = listeners.toList().forEach { it() }
 
     fun show(context: Context, next: NowPlayingInfo) {
       main.post {
         info = next
+        infoAt = SystemClock.elapsedRealtime()
+        changed()
         val service = instance
         if (service != null) {
           service.render()
@@ -585,6 +615,7 @@ class MediaService : Service() {
     fun hide() {
       main.post {
         info = null
+        changed()
         instance?.shutdown()
       }
     }
@@ -592,6 +623,11 @@ class MediaService : Service() {
 
   private lateinit var session: MediaSession
   private var wakeLock: PowerManager.WakeLock? = null
+
+  /** Écran éteint : le lecteur de l'écran verrouillé est préparé (s'il est choisi). */
+  private val screenOff = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = LockScreen.onScreenOff(context)
+  }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -618,6 +654,7 @@ class MediaService : Service() {
       )
     }
     session.isActive = true
+    registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -724,6 +761,10 @@ class MediaService : Service() {
 
   override fun onDestroy() {
     holdWakeLock(false)
+    try {
+      unregisterReceiver(screenOff)
+    } catch (e: Exception) {
+    }
     session.release()
     if (instance === this) instance = null
     super.onDestroy()
@@ -2043,6 +2084,484 @@ class LookBridge(private val context: Context) {
     } catch (e: Exception) {
       false
     }
+  }
+}
+`,
+);
+
+// 3 sexies. Lecteur plein écran sur l'écran verrouillé (option B, façon Apple Music, 0.15.0) :
+// option désactivée d'office. Quand l'écran s'éteint avec un morceau chargé, une notification
+// « plein écran » (seul moyen permis par Android 10+ pour ouvrir une activité depuis l'arrière-
+// plan) prépare notre lecteur derrière l'écran noir ; au réveil, il s'affiche par-dessus
+// l'écran verrouillé. Il ne montre que la lecture (pochette, titre, avancement, commandes) :
+// rien d'autre de l'appli n'est accessible sans déverrouiller. Glisser vers le haut demande le
+// déverrouillage au système, puis le lecteur se ferme. La notification de lecture et les
+// commandes d'Android restent comme avant.
+fs.writeFileSync(
+  path.join(kotlinDir, "LockPlayer.kt"),
+  `package ${pkg}
+
+import android.app.Activity
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewOutlineProvider
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextClock
+import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+
+/** Réglage et autorisation du lecteur sur l'écran verrouillé. */
+object LockScreen {
+  private const val CHANNEL = "lockscreen"
+  const val NOTIFY_ID = 71
+
+  fun prefs(context: Context) = context.getSharedPreferences("ecran-verrouille", Context.MODE_PRIVATE)
+
+  fun enabled(context: Context): Boolean = prefs(context).getBoolean("on", false)
+
+  /** Android 14 et plus : la personne doit permettre les notifications plein écran à l'appli. */
+  fun allowed(context: Context): Boolean =
+    Build.VERSION.SDK_INT < 34 || context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+  /** Écran éteint avec un morceau chargé : le lecteur est préparé derrière l'écran noir. */
+  fun onScreenOff(context: Context) {
+    if (Build.VERSION.SDK_INT < 27 || !enabled(context) || !allowed(context) || MediaService.current() == null) return
+    val manager = context.getSystemService(NotificationManager::class.java)
+    val channel = NotificationChannel(CHANNEL, "Lecteur sur l'écran verrouillé", NotificationManager.IMPORTANCE_HIGH)
+    channel.setSound(null, null)
+    channel.enableVibration(false)
+    channel.setShowBadge(false)
+    channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+    manager.createNotificationChannel(channel)
+    val intent = Intent(context, LockPlayerActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+    val pending = PendingIntent.getActivity(context, NOTIFY_ID, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val icon = context.resources.getIdentifier("ic_stat_music", "drawable", context.packageName)
+      .takeIf { it != 0 } ?: android.R.drawable.ic_media_play
+    val notification = Notification.Builder(context, CHANNEL)
+      .setSmallIcon(icon)
+      .setContentTitle("Lecture en cours")
+      .setCategory(Notification.CATEGORY_TRANSPORT)
+      .setVisibility(Notification.VISIBILITY_PUBLIC)
+      .setFullScreenIntent(pending, true)
+      .setAutoCancel(true)
+      .setTimeoutAfter(10_000)
+      .build()
+    try {
+      manager.notify(NOTIFY_ID, notification)
+    } catch (e: Exception) {
+      // notifications coupées : le lecteur ne s'affichera simplement pas
+    }
+  }
+
+  fun cancelNotice(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(NOTIFY_ID)
+
+  /** Réglage d'Android où la personne permet les notifications plein écran. */
+  fun permissionIntent(context: Context): Intent =
+    if (Build.VERSION.SDK_INT >= 34) {
+      Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + context.packageName))
+    } else {
+      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    }
+}
+
+/** Réglage depuis la page (window.AndroidLockScreen). */
+class LockScreenBridge(private val activity: Activity) {
+  @JavascriptInterface
+  fun available(): Boolean = Build.VERSION.SDK_INT >= 27
+
+  @JavascriptInterface
+  fun enabled(): Boolean = LockScreen.enabled(activity)
+
+  @JavascriptInterface
+  fun allowed(): Boolean = LockScreen.allowed(activity)
+
+  @JavascriptInterface
+  fun setEnabled(on: Boolean) {
+    LockScreen.prefs(activity).edit().putBoolean("on", on).apply()
+    if (on && !LockScreen.allowed(activity)) openPermission()
+  }
+
+  @JavascriptInterface
+  fun openPermission() {
+    activity.runOnUiThread {
+      try {
+        activity.startActivity(LockScreen.permissionIntent(activity))
+      } catch (e: Exception) {
+        activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + activity.packageName)))
+      }
+    }
+  }
+}
+
+/** Commande dessinée (précédent, lecture/pause, suivant) : nette à toutes les tailles. */
+class LockControl(context: Context, private val kind: String) : View(context) {
+  var playing = false
+    set(value) {
+      field = value
+      invalidate()
+    }
+  private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+  private val path = Path()
+
+  private fun triangle(canvas: Canvas, x: Float, cy: Float, h: Float, right: Boolean) {
+    val w = h * 0.86f
+    path.reset()
+    path.moveTo(x, cy - h / 2)
+    path.lineTo(if (right) x + w else x - w, cy)
+    path.lineTo(x, cy + h / 2)
+    path.close()
+    canvas.drawPath(path, paint)
+  }
+
+  override fun onDraw(canvas: Canvas) {
+    val cx = width / 2f
+    val cy = height / 2f
+    val s = minOf(width, height) * 0.46f
+    when (kind) {
+      "toggle" ->
+        if (playing) {
+          val bar = s * 0.3f
+          val gap = s * 0.26f
+          canvas.drawRoundRect(cx - gap / 2 - bar, cy - s / 2, cx - gap / 2, cy + s / 2, bar / 4, bar / 4, paint)
+          canvas.drawRoundRect(cx + gap / 2, cy - s / 2, cx + gap / 2 + bar, cy + s / 2, bar / 4, bar / 4, paint)
+        } else {
+          triangle(canvas, cx - s * 0.36f, cy, s, true)
+        }
+      "next" -> {
+        val h = s * 0.62f
+        triangle(canvas, cx - h * 0.86f, cy, h, true)
+        triangle(canvas, cx, cy, h, true)
+      }
+      else -> {
+        val h = s * 0.62f
+        triangle(canvas, cx + h * 0.86f, cy, h, false)
+        triangle(canvas, cx, cy, h, false)
+      }
+    }
+  }
+}
+
+/** Le lecteur plein écran affiché par-dessus l'écran verrouillé. */
+class LockPlayerActivity : Activity() {
+  private val main = Handler(Looper.getMainLooper())
+  private lateinit var backdrop: ImageView
+  private lateinit var cover: ImageView
+  private lateinit var title: TextView
+  private lateinit var artist: TextView
+  private lateinit var seek: SeekBar
+  private lateinit var elapsed: TextView
+  private lateinit var remaining: TextView
+  private lateinit var toggle: LockControl
+  private var dragging = false
+  private var side = 0
+  private var downY = 0f
+  /** Pochette affichée ; valeur de départ impossible pour que la première soit toujours posée. */
+  private var shownCover: Any? = Unit
+
+  private val listener: () -> Unit = { main.post { render() } }
+  private val tick = object : Runnable {
+    override fun run() {
+      refreshProgress()
+      main.postDelayed(this, 500)
+    }
+  }
+
+  /** Déverrouillé (code, empreinte, visage) : le lecteur s'efface. Écran rallumé alors que
+   *  l'appareil n'était pas encore verrouillé : idem, on rend ce qui était à l'écran. */
+  private val screen = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      when (intent.action) {
+        Intent.ACTION_USER_PRESENT -> finish()
+        Intent.ACTION_SCREEN_ON -> main.postDelayed({ if (!locked()) finish() }, 400)
+      }
+    }
+  }
+
+  private fun dp(v: Float): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
+
+  private fun locked(): Boolean = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    if (Build.VERSION.SDK_INT >= 27) {
+      setShowWhenLocked(true)
+      setTurnScreenOn(false)
+    } else {
+      @Suppress("DEPRECATION")
+      window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+    }
+    LockScreen.cancelNotice(this)
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    window.statusBarColor = Color.TRANSPARENT
+    window.navigationBarColor = Color.TRANSPARENT
+    setContentView(build())
+    val filter = IntentFilter().apply {
+      addAction(Intent.ACTION_USER_PRESENT)
+      addAction(Intent.ACTION_SCREEN_ON)
+    }
+    if (Build.VERSION.SDK_INT >= 33) registerReceiver(screen, filter, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(screen, filter)
+  }
+
+  private fun label(size: Float, alpha: Float, bold: Boolean = false): TextView =
+    TextView(this).apply {
+      setTextColor(Color.WHITE)
+      this.alpha = alpha
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+      if (bold) paint.isFakeBoldText = true
+      isSingleLine = true
+      ellipsize = TextUtils.TruncateAt.END
+    }
+
+  private fun build(): View {
+    val root = FrameLayout(this)
+    root.setBackgroundColor(Color.BLACK)
+    backdrop = ImageView(this).apply {
+      scaleType = ImageView.ScaleType.CENTER_CROP
+      if (Build.VERSION.SDK_INT >= 31) setRenderEffect(RenderEffect.createBlurEffect(90f, 90f, Shader.TileMode.CLAMP)) else alpha = 0.45f
+    }
+    root.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
+    root.addView(View(this).apply {
+      background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x66000000, 0x33000000, 0xCC000000.toInt()))
+    }, FrameLayout.LayoutParams(-1, -1))
+
+    val column = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER_HORIZONTAL
+    }
+    root.addView(column, FrameLayout.LayoutParams(-1, -1))
+    ViewCompat.setOnApplyWindowInsetsListener(column) { v, insets ->
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+      v.setPadding(dp(28f), bars.top + dp(18f), dp(28f), bars.bottom + dp(14f))
+      insets
+    }
+
+    column.addView(TextClock(this).apply {
+      format12Hour = "HH:mm"
+      format24Hour = "HH:mm"
+      setTextColor(Color.WHITE)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 68f)
+      typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
+      gravity = Gravity.CENTER
+    })
+    column.addView(TextClock(this).apply {
+      format12Hour = "EEEE d MMMM"
+      format24Hour = "EEEE d MMMM"
+      setTextColor(Color.WHITE)
+      alpha = 0.8f
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+      gravity = Gravity.CENTER
+    })
+    column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+
+    cover = ImageView(this).apply {
+      scaleType = ImageView.ScaleType.CENTER_CROP
+      setBackgroundColor(0x33FFFFFF)
+      clipToOutline = true
+      outlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, dp(18f).toFloat())
+      }
+      elevation = dp(16f).toFloat()
+      contentDescription = "Pochette"
+    }
+    side = (minOf(resources.displayMetrics.widthPixels * 0.78f, resources.displayMetrics.heightPixels * 0.38f)).toInt()
+    column.addView(cover, LinearLayout.LayoutParams(side, side).apply { bottomMargin = dp(26f) })
+
+    title = label(22f, 1f, bold = true)
+    artist = label(16f, 0.72f)
+    val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    texts.addView(title)
+    texts.addView(artist)
+    column.addView(texts, LinearLayout.LayoutParams(-1, -2))
+
+    seek = SeekBar(this).apply {
+      progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+      progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x55FFFFFF)
+      thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+      setPadding(0, dp(14f), 0, dp(6f))
+      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+          if (fromUser) showTimes(value.toLong(), bar.max.toLong())
+        }
+        override fun onStartTrackingTouch(bar: SeekBar) {
+          dragging = true
+        }
+        override fun onStopTrackingTouch(bar: SeekBar) {
+          dragging = false
+          MediaCommands.send("seek", bar.progress.toLong())
+        }
+      })
+    }
+    column.addView(seek, LinearLayout.LayoutParams(-1, -2))
+    val times = FrameLayout(this)
+    elapsed = label(12f, 0.7f)
+    remaining = label(12f, 0.7f)
+    times.addView(elapsed, FrameLayout.LayoutParams(-2, -2, Gravity.START))
+    times.addView(remaining, FrameLayout.LayoutParams(-2, -2, Gravity.END))
+    column.addView(times, LinearLayout.LayoutParams(-1, -2))
+
+    val controls = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER
+    }
+    fun control(kind: String, size: Float, description: String, command: String): LockControl =
+      LockControl(this, kind).apply {
+        contentDescription = description
+        isClickable = true
+        setOnClickListener { MediaCommands.send(command) }
+        controls.addView(this, LinearLayout.LayoutParams(dp(size), dp(size)).apply { marginStart = dp(14f); marginEnd = dp(14f) })
+      }
+    control("previous", 64f, "Précédent", "previous")
+    toggle = control("toggle", 84f, "Lecture ou pause", "toggle")
+    control("next", 64f, "Suivant", "next")
+    column.addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10f) })
+
+    column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+    column.addView(label(13f, 0.6f).apply {
+      text = "⌃\\nGlisser vers le haut pour déverrouiller"
+      isSingleLine = false
+      maxLines = 2
+      gravity = Gravity.CENTER
+    }, LinearLayout.LayoutParams(-1, -2))
+
+    // Glisser vers le haut n'importe où (hors curseur et commandes) : déverrouiller.
+    root.setOnTouchListener { _, event ->
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> downY = event.y
+        MotionEvent.ACTION_UP -> if (downY - event.y > dp(110f)) unlock()
+      }
+      true
+    }
+    return root
+  }
+
+  private fun unlock() {
+    if (!locked()) {
+      finish()
+      return
+    }
+    if (Build.VERSION.SDK_INT >= 26) {
+      getSystemService(KeyguardManager::class.java).requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+        override fun onDismissSucceeded() = finish()
+      })
+    } else {
+      finish()
+    }
+  }
+
+  @Deprecated("Bouton retour : même effet que glisser vers le haut")
+  override fun onBackPressed() = unlock()
+
+  override fun onResume() {
+    super.onResume()
+    MediaService.addListener(listener)
+    render()
+    main.post(tick)
+  }
+
+  override fun onPause() {
+    MediaService.removeListener(listener)
+    main.removeCallbacks(tick)
+    super.onPause()
+  }
+
+  override fun onDestroy() {
+    try {
+      unregisterReceiver(screen)
+    } catch (e: Exception) {
+    }
+    super.onDestroy()
+  }
+
+  private fun render() {
+    val (info, _) = MediaService.current() ?: run {
+      // Plus rien à lire (morceau fermé, appli quittée) : place à l'écran verrouillé normal.
+      finish()
+      return
+    }
+    title.text = info.title
+    artist.text = info.artist
+    if (shownCover !== info.cover) {
+      shownCover = info.cover
+      val art = info.cover
+      if (art != null) {
+        cover.background = null
+        cover.imageTintList = null
+        cover.scaleType = ImageView.ScaleType.CENTER_CROP
+        cover.setPadding(0, 0, 0, 0)
+        cover.setImageBitmap(art)
+        backdrop.background = null
+        backdrop.setImageBitmap(art)
+      } else {
+        // Morceau sans pochette : dégradé bleu de l'appli et note de musique, plutôt qu'un carré vide.
+        cover.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF3AA8FF.toInt(), 0xFF1F3B8F.toInt()))
+        cover.scaleType = ImageView.ScaleType.FIT_CENTER
+        cover.setPadding(side / 3, side / 3, side / 3, side / 3)
+        val note = resources.getIdentifier("ic_stat_music", "drawable", packageName)
+        if (note != 0) cover.setImageResource(note) else cover.setImageDrawable(null)
+        cover.imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+        backdrop.setImageDrawable(null)
+        backdrop.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF1A3A8A.toInt(), 0xFF050B1E.toInt()))
+      }
+    }
+    toggle.playing = info.playing
+    // Comme sur iPhone : pochette un peu en retrait pendant la pause.
+    val scale = if (info.playing) 1f else 0.86f
+    cover.animate().scaleX(scale).scaleY(scale).setDuration(320).start()
+    seek.max = info.durationMs.coerceAtLeast(1).toInt()
+    refreshProgress()
+  }
+
+  private fun refreshProgress() {
+    if (dragging) return
+    val (info, at) = MediaService.current() ?: return
+    val position = (info.positionMs + if (info.playing) SystemClock.elapsedRealtime() - at else 0L).coerceIn(0L, info.durationMs.coerceAtLeast(0L))
+    seek.progress = position.toInt()
+    showTimes(position, info.durationMs)
+  }
+
+  private fun clock(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return (s / 60).toString() + ":" + (s % 60).toString().padStart(2, '0')
+  }
+
+  private fun showTimes(position: Long, duration: Long) {
+    elapsed.text = clock(position)
+    remaining.text = "-" + clock(duration - position)
   }
 }
 `,

@@ -60,6 +60,8 @@ declare global {
     __mpDeleted?: (ok: boolean) => void;
     __mpSystemDark?: (dark: boolean) => void;
     AndroidMedia?: AndroidMediaBridge;
+    /** Lecteur plein écran sur l'écran verrouillé (option). */
+    AndroidLockScreen?: { available(): boolean; enabled(): boolean; allowed(): boolean; setEnabled(on: boolean): void; openPermission(): void };
     AndroidUpdate?: AndroidUpdateBridge;
     __mpMedia?: (command: string, arg: number) => void;
     __mpUpdate?: (stage: string, value: number | string) => void;
