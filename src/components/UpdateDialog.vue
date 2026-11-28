@@ -40,7 +40,10 @@ const percent = computed(() => (updater.progress === null ? null : Math.round(up
           <div class="track" :class="{ indeterminate: percent === null }">
             <span :style="percent === null ? undefined : { transform: `scaleX(${percent / 100})` }" />
           </div>
-          <p>Téléchargement… <template v-if="percent !== null">{{ percent }} %</template></p>
+          <p>
+            Téléchargement… <template v-if="percent !== null">{{ percent }} %</template>
+            <template v-if="updater.detail && updater.detail.includes('/s')"> · {{ updater.detail.split(" · ").slice(1).join(" · ") }}</template>
+          </p>
           <!-- Connexion lente ou coupée : Android patiente et réessaie tout seul. -->
           <p v-if="updater.message" class="update-wait">{{ updater.message }}</p>
         </div>

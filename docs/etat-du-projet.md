@@ -74,44 +74,32 @@ ont été supprimés le 20/11 avec l'accord du propriétaire.
 
 ## À faire ensuite
 
-**Mise à jour Android lente, faux « terminé »** (signalé le 28/11 par le propriétaire et des
-utilisateurs ; déjà vu en 0.13.0 : 2 ou 3 relances avant de pouvoir installer) :
-- Constat : 0.14.1 sur le Pixel 6 Pro, 83 % en 15 min (~50 ko/s) par le gestionnaire de
-  téléchargement d'Android, puis le téléchargement « fait mine d'être fini » et il a fallu le
-  relancer. Mesure sur le PC, même connexion, même APK arm64 (58 Mo) : **1,8 Mo/s**, le
-  serveur de GitHub (`release-assets.githubusercontent.com`, reprise par plages acceptée)
-  n'est pas en cause.
-- Ce que fait le code (`scripts/android-patch.mjs`, `Updates.download`, `UpdateBridge.watch`,
-  `UpdateDownloadedReceiver`) : `DownloadManager` en un seul flux ; à chaque nouvel essai
-  (échec passager, ou empreinte SHA-256 différente) le fichier est **effacé et repris de
-  zéro** ; un APK abîmé est retéléchargé une fois **sans le dire clairement**, puis abandonné.
-  Le faux « terminé » correspond à ce chemin : fin annoncée, empreinte fausse, relance silencieuse
-  ou erreur « abîmé deux fois ». Non prouvé sur l'appareil : pas de journal (débogage USB
-  inactif le 28/11).
-- Plan : 1) reproduire avec `adb logcat` (DownloadManager, appli) pendant une mise à jour, et
-  comparer avec le même APK téléchargé par le navigateur du téléphone ; 2) remplacer
-  `DownloadManager` par notre propre téléchargement dans un service au premier plan (comme
-  `TransferService`) : reprise par plages (`Range`) au lieu de recommencer à zéro, taille
-  vérifiée avant l'empreinte, plusieurs flux si un seul est lent, avancement et vitesse
-  affichés, message clair à chaque nouvel essai ; 3) essai réel sur le Pixel 6 Pro avec une
-  version plus basse signée avec la clé de publication.
+**Mise à jour Android lente, faux « terminé »** (signalé le 28/11) : **corrigé le 28/11**, non
+publié (0.15.0). `ApkDownloader` (scripts/android-patch.mjs) remplace le gestionnaire de
+téléchargement d'Android : 4 parties en parallèle (plages HTTP), reprise de chaque partie là où
+elle s'est arrêtée (adresse signée de GitHub redemandée si elle expire), taille puis SHA-256
+vérifiées, un seul nouvel essai complet si le fichier est abîmé, messages clairs ; notification
+d'avancement au premier plan (service de transfert, titre « Mise à jour X »), écran éteint
+compris ; vitesse et temps restant affichés dans la fenêtre de mise à jour. Essai réel sur
+l'émulateur (appli compilée en 0.14.0 → 0.14.1 publiée, 92 Mo) : téléchargement complet,
+empreinte vérifiée, installateur ouvert. Constat d'origine : téléphone ≈50 ko/s contre 1,8 Mo/s
+sur le PC, même connexion. **À confirmer sur le Pixel 6 Pro** à la prochaine mise à jour.
 
 **Ensuite** :
 - Notifications comme WhatsApp, appli fermée (#22, Jimo0x).
 - **Lecteur plein écran sur l'écran verrouillé Android** (option B, 18/11) : **codé le 28/11**,
-  non publié (prochaine version de lot, 0.15.0). Option « Écran verrouillé » dans les Réglages,
-  désactivée d'office. Écran éteint avec un morceau chargé : une notification plein écran (seul
-  lancement d'activité permis depuis l'arrière-plan, `BAL_ALLOW_PENDING_INTENT`) ouvre
-  `LockPlayerActivity` derrière l'écran noir ; au réveil, il s'affiche par-dessus l'écran
-  verrouillé : heure, date, pochette (fond flouté ; dégradé bleu et note sans pochette), titre,
-  artiste, avancement réglable, précédent / lecture-pause / suivant, pochette en retrait en pause.
-  Rien d'autre de l'appli n'y est accessible ; glisser vers le haut ou retour demande le
-  déverrouillage au système. Se ferme au déverrouillage, si l'écran se rallume sans verrou, ou
-  quand plus rien n'est chargé. Android 14+ : autorisation « notifications plein écran » à
-  donner (bouton dans le réglage). Code : `LockPlayer.kt` généré par `scripts/android-patch.mjs`,
-  `LockScreenSection.vue`. Essayé sur l'émulateur Android 14 (lancement écran éteint, affichage
-  par-dessus l'écran de verrouillage, pause, lecture, saut, déverrouillage) ; **pas encore sur
-  le Pixel 6 Pro** (Android 17 : autorisation à donner à la main).
+  non publié (0.15.0), sur le modèle d'Apple Music (vidéo de référence du propriétaire). Option
+  « Écran verrouillé » des Réglages, désactivée d'office. Écran éteint avec un morceau chargé :
+  une notification plein écran (`BAL_ALLOW_PENDING_INTENT`) ouvre `LockPlayerActivity` derrière
+  l'écran noir. Deux vues : **écran verrouillé** (pochette en plein écran avec léger mouvement
+  pendant la lecture, heure et date en haut, panneau translucide en bas : titre, avancement,
+  commandes) ; un appui ouvre le **lecteur** (fond flouté, petite pochette et titre, **paroles
+  synchronisées** en grand, ligne chantée en blanc, appui sur une ligne = y aller). Glisser vers
+  le bas revient ; glisser vers le haut ou retour demande le déverrouillage. Sans pochette :
+  dégradé bleu et note. Paroles envoyées par la page (`AndroidMedia.lyrics`, décalage compris).
+  Rien d'autre de l'appli accessible. Android 14+ : autorisation « notifications plein écran ».
+  Essayé sur l'émulateur Android 14 (les deux vues, paroles de « Blinding Lights » au bon
+  minutage, commandes, déverrouillage) ; **pas encore sur le Pixel 6 Pro**.
 - Vérifications sur de vrais appareils (liste plus bas).
 - Traduction Français / English / langue du système (#23, Jimo0x).
 - Revue de sécurité, puis optimisation poussée.

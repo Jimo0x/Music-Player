@@ -494,6 +494,25 @@ class MediaBridge(private val context: Context) {
   @JavascriptInterface
   fun clear() = MediaService.hide()
 
+  /** Paroles du morceau en cours ({ lines: [[ms, texte]…], plain }), ou "" s'il n'y en a pas. */
+  @JavascriptInterface
+  fun lyrics(json: String) {
+    if (json.isEmpty()) {
+      MediaService.setLyrics(null)
+      return
+    }
+    val o = JSONObject(json)
+    val raw = o.optJSONArray("lines")
+    val lines = mutableListOf<Pair<Long, String>>()
+    if (raw != null) {
+      for (i in 0 until raw.length()) {
+        val line = raw.optJSONArray(i) ?: continue
+        lines.add(line.optLong(0) to line.optString(1))
+      }
+    }
+    MediaService.setLyrics(LyricsInfo(lines, o.optString("plain").takeIf { it.isNotBlank() }))
+  }
+
   /** Marges des barres système, de l'encoche et de la charnière (JSON, px CSS). */
   @JavascriptInterface
   fun insets(): String = MediaCommands.insets
@@ -555,6 +574,9 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 
+/** Paroles : lignes (début en ms, déjà corrigé du décalage choisi, texte) ou texte seul. */
+class LyricsInfo(val lines: List<Pair<Long, String>>, val plain: String?)
+
 data class NowPlayingInfo(
   val title: String,
   val artist: String,
@@ -584,6 +606,15 @@ class MediaService : Service() {
     /** Moment (horloge depuis le démarrage) où la position du morceau était juste. */
     private var infoAt = 0L
     private val listeners = mutableListOf<() -> Unit>()
+    @Volatile private var lyricsInfo: LyricsInfo? = null
+
+    /** Paroles du morceau en cours (lecteur de l'écran verrouillé), ou null. */
+    fun lyrics(): LyricsInfo? = lyricsInfo
+
+    fun setLyrics(next: LyricsInfo?) = main.post {
+      lyricsInfo = next
+      changed()
+    }
 
     /** Morceau chargé et moment de sa position, ou null (lecteur de l'écran verrouillé). */
     fun current(): Pair<NowPlayingInfo, Long>? = info?.let { it to infoAt }
@@ -615,6 +646,7 @@ class MediaService : Service() {
     fun hide() {
       main.post {
         info = null
+        lyricsInfo = null
         changed()
         instance?.shutdown()
       }
@@ -778,7 +810,6 @@ fs.writeFileSync(
   `package ${pkg}
 
 import android.app.Activity
-import android.app.DownloadManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -795,6 +826,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import androidx.core.content.FileProvider
@@ -818,7 +850,7 @@ object Updates {
   private const val RELEASES = "https://api.github.com/repos/LoickAmg/Music-Player/releases?per_page=15"
   private const val PREFS = "music-player-updates"
   private const val CHANNEL = "updates"
-  private const val NOTIFY_AVAILABLE = 21
+  const val NOTIFY_AVAILABLE = 21
   private const val NOTIFY_READY = 22
   private const val JOB_ID = 4242
   private const val APK_NAME = "Music-Player-mise-a-jour.apk"
@@ -924,55 +956,9 @@ object Updates {
   fun apkFile(context: Context): File =
     File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), APK_NAME)
 
-  /** Lance le téléchargement par Android ; renvoie son identifiant. */
-  fun download(context: Context, url: String, version: String, sha256: String): Long {
-    // Adresses du projet seulement : la page ne peut pas faire télécharger un autre fichier.
-    require(url.startsWith("https://github.com/LoickAmg/Music-Player/releases/download/")) { "adresse de mise à jour refusée." }
-    val dm = context.getSystemService(DownloadManager::class.java)
-    val previous = prefs(context).getLong("download", -1L)
-    if (previous >= 0) dm.remove(previous)
-    apkFile(context).delete()
-    val request = DownloadManager.Request(Uri.parse(url))
-      .setTitle("Music Player " + version)
-      .setDescription("Téléchargement de la mise à jour")
-      .setMimeType("application/vnd.android.package-archive")
-      .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-      .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, APK_NAME)
-      .setAllowedOverMetered(true)
-      .setAllowedOverRoaming(true)
-    val id = dm.enqueue(request)
-    prefs(context).edit().putLong("download", id).putString("download_version", version)
-      .putString("download_url", url).putString("download_sha256", sha256.lowercase()).apply()
-    context.getSystemService(NotificationManager::class.java).cancel(NOTIFY_AVAILABLE)
-    return id
-  }
-
-  /** État d'un téléchargement : statut, raison, octets reçus, taille totale. */
-  fun query(context: Context, id: Long): LongArray? {
-    val dm = context.getSystemService(DownloadManager::class.java)
-    dm.query(DownloadManager.Query().setFilterById(id))?.use { c ->
-      if (!c.moveToFirst()) return null
-      return longArrayOf(
-        c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)).toLong(),
-        c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)).toLong(),
-        c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
-        c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),
-      )
-    }
-    return null
-  }
-
-  fun reasonText(status: Int, reason: Int): String =
-    when (reason) {
-      DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "En attente du réseau…"
-      DownloadManager.PAUSED_WAITING_TO_RETRY -> "Connexion lente ou coupée : nouvel essai automatique…"
-      DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "En attente du Wi-Fi…"
-      DownloadManager.ERROR_INSUFFICIENT_SPACE -> "Espace de stockage insuffisant."
-      DownloadManager.ERROR_HTTP_DATA_ERROR, DownloadManager.ERROR_CANNOT_RESUME -> "Connexion interrompue."
-      DownloadManager.ERROR_DEVICE_NOT_FOUND -> "Stockage indisponible."
-      in 500..599 -> "Le serveur de téléchargement (GitHub) ne répond pas pour l'instant."
-      else -> if (status == DownloadManager.STATUS_FAILED) "Téléchargement interrompu (code " + reason + ")." else "Téléchargement en pause…"
-    }
+  /** Lance le téléchargement de l'APK (ApkDownloader : parties en parallèle, reprise). */
+  fun download(context: Context, url: String, version: String, sha256: String) =
+    ApkDownloader.start(context, url, version, sha256)
 
   fun installIntent(context: Context): Intent =
     Intent(Intent.ACTION_VIEW)
@@ -1096,129 +1082,260 @@ class UpdateNowReceiver : BroadcastReceiver() {
   }
 }
 
-/** Téléchargement terminé (appli ouverte ou non) : notification « Prête à installer ». */
+/** Ancien téléchargement par le gestionnaire d'Android (avant 0.15.0) : plus utilisé, gardé
+ *  pour que le manifeste reste valable. La fin du téléchargement est suivie par ApkDownloader. */
 class UpdateDownloadedReceiver : BroadcastReceiver() {
-  override fun onReceive(context: Context, intent: Intent) {
-    val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-    val prefs = Updates.prefs(context)
-    if (id < 0 || id != prefs.getLong("download", -1L) || Updates.watchedByPage) return
-    val state = Updates.query(context, id) ?: return
-    if (state[0].toInt() != DownloadManager.STATUS_SUCCESSFUL) return
-    // Empreinte (≈60 Mo) calculée hors du fil principal.
-    val pending = goAsync()
-    Thread {
-      try {
-        if (Updates.verifyApk(context)) {
-          prefs.edit().remove("sha_retry").apply()
-          Updates.notifyReady(context, prefs.getString("download_version", null) ?: "")
-        } else if (!prefs.getBoolean("sha_retry", false)) {
-          // Fichier abîmé : un seul nouvel essai ; ensuite, rien n'est proposé à l'installation.
-          prefs.edit().putBoolean("sha_retry", true).apply()
-          val url = prefs.getString("download_url", null)
-          if (url != null) {
-            Updates.download(context, url, prefs.getString("download_version", null) ?: "", prefs.getString("download_sha256", null) ?: "")
-          }
-        } else {
-          prefs.edit().remove("sha_retry").apply()
-        }
-      } catch (e: Exception) {
-      } finally {
-        pending.finish()
+  override fun onReceive(context: Context, intent: Intent) {}
+}
+
+/**
+ * Téléchargement de l'APK de mise à jour (0.15.0), à la place du gestionnaire de
+ * téléchargement d'Android : celui-ci ne prenait qu'un flux, souvent très lent (≈50 ko/s sur une
+ * connexion où le même fichier arrive à 1,8 Mo/s), et chaque nouvel essai repartait de zéro.
+ * Ici : jusqu'à 4 parties téléchargées en même temps (le serveur de GitHub accepte les plages),
+ * chaque partie reprend là où elle s'est arrêtée après une coupure (adresse signée de GitHub
+ * redemandée si elle a expiré), taille puis empreinte SHA-256 vérifiées, un seul nouvel essai
+ * complet si le fichier est abîmé. Notification d'avancement (service au premier plan, écran
+ * éteint compris). Avancement lu par la page (UpdateBridge) ou, appli fermée, notification
+ * « Prête à installer » à la fin.
+ */
+object ApkDownloader {
+  @Volatile var phase = "idle" // idle, running, verifying, done, failed
+  @Volatile var done = 0L
+  @Volatile var total = 0L
+  @Volatile var speed = 0.0 // octets par seconde (moyenne glissante)
+  @Volatile var message = ""
+  @Volatile var version = ""
+  private var url = ""
+  private var thread: Thread? = null
+
+  private const val PREFIX = "https://github.com/LoickAmg/Music-Player/releases/download/"
+  private const val PARTS = 4
+  private const val TRIES = 8
+
+  @Synchronized
+  fun start(context: Context, url: String, version: String, sha256: String) {
+    // Adresses du projet seulement : la page ne peut pas faire télécharger un autre fichier.
+    require(url.startsWith(PREFIX)) { "adresse de mise à jour refusée." }
+    if (thread?.isAlive == true && this.url == url) return
+    this.url = url
+    this.version = version
+    phase = "running"
+    done = 0
+    total = 0
+    speed = 0.0
+    message = ""
+    Updates.prefs(context).edit().putString("download_version", version)
+      .putString("download_url", url).putString("download_sha256", sha256.lowercase()).apply()
+    context.getSystemService(NotificationManager::class.java).cancel(Updates.NOTIFY_AVAILABLE)
+    val app = context.applicationContext
+    thread = Thread { run(app, url, version) }.also { it.start() }
+  }
+
+  private fun open(address: String, from: Long, to: Long): HttpURLConnection =
+    (URL(address).openConnection() as HttpURLConnection).apply {
+      connectTimeout = 15_000
+      readTimeout = 20_000
+      instanceFollowRedirects = true
+      setRequestProperty("User-Agent", "MusicPlayer-Android")
+      if (to >= from) setRequestProperty("Range", "bytes=" + from + "-" + to)
+    }
+
+  /** Adresse finale (après redirection), taille, plages acceptées. */
+  private fun resolve(address: String): Triple<String, Long, Boolean> {
+    val c = open(address, 0, 0)
+    try {
+      val code = c.responseCode
+      val final = c.url.toString()
+      if (code == 206) {
+        val size = c.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+        if (size > 0) return Triple(final, size, true)
       }
-    }.start()
+      if (code in 200..299) return Triple(final, c.contentLengthLong, false)
+      throw java.io.IOException("réponse " + code + " du serveur de GitHub")
+    } finally {
+      c.disconnect()
+    }
+  }
+
+  private fun run(context: Context, start: String, version: String) {
+    val title = "Mise à jour " + version
+    TransferService.show(context, "Préparation du téléchargement…", -1, title)
+    try {
+      for (round in 1..2) {
+        if (round == 2) message = "Fichier abîmé pendant le téléchargement : nouvel essai complet…"
+        fetch(context, start, title)
+        phase = "verifying"
+        message = "Vérification du fichier…"
+        TransferService.show(context, message, 100, title)
+        if (Updates.verifyApk(context)) {
+          message = ""
+          phase = "done"
+          if (!Updates.watchedByPage) Updates.notifyReady(context, version)
+          return
+        }
+        phase = "running"
+      }
+      throw java.io.IOException("le fichier reçu ne correspond pas à la version publiée (abîmé deux fois). Réessaie plus tard ou sur un autre réseau.")
+    } catch (e: Exception) {
+      message = e.message ?: e.toString()
+      phase = "failed"
+    } finally {
+      TransferService.hide()
+    }
+  }
+
+  /** Télécharge l'APK entier dans apkFile, par parties, avec reprise. */
+  private fun fetch(context: Context, start: String, title: String) {
+    val file = Updates.apkFile(context)
+    file.parentFile?.mkdirs()
+    file.delete()
+    var resolved: Triple<String, Long, Boolean>? = null
+    var lastError: Exception? = null
+    for (attempt in 0 until TRIES) {
+      try {
+        resolved = resolve(start)
+        break
+      } catch (e: Exception) {
+        lastError = e
+        message = "Connexion au serveur… nouvel essai (" + (attempt + 1) + "/" + TRIES + ")"
+        Thread.sleep(minOf(2_000L shl attempt, 30_000L))
+      }
+    }
+    val (firstAddress, size, ranges) = resolved ?: throw java.io.IOException("serveur injoignable : " + (lastError?.message ?: "connexion impossible"))
+    total = size
+    val address = java.util.concurrent.atomic.AtomicReference(firstAddress)
+    val parts = if (ranges && size > 4_000_000) PARTS else 1
+    if (size > 0) java.io.RandomAccessFile(file, "rw").use { it.setLength(size) }
+    val chunk = if (size > 0) (size + parts - 1) / parts else 0
+    val progress = java.util.concurrent.atomic.AtomicLongArray(parts)
+    val failures = arrayOfNulls<Exception>(parts)
+    val workers = (0 until parts).map { index ->
+      Thread {
+        val from = index * chunk
+        val to = if (size > 0) minOf(size, from + chunk) - 1 else -1L
+        var tries = 0
+        while (true) {
+          val position = from + progress.get(index)
+          if (size > 0 && position > to) break
+          try {
+            val c = open(address.get(), if (ranges) position else 0, if (ranges) to else -1)
+            try {
+              val code = c.responseCode
+              if (code == 403 || code == 410) {
+                // Adresse signée de GitHub expirée : on en redemande une.
+                address.set(resolve(start).first)
+                throw java.io.IOException("adresse expirée")
+              }
+              if (code !in 200..299) throw java.io.IOException("réponse " + code)
+              if (!ranges) progress.set(index, 0)
+              java.io.RandomAccessFile(file, "rw").use { out ->
+                out.seek(if (ranges) position else 0)
+                c.inputStream.use { input ->
+                  val buffer = ByteArray(1 shl 16)
+                  while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    progress.addAndGet(index, n.toLong())
+                  }
+                }
+              }
+              if (size <= 0 || from + progress.get(index) > to) break
+              throw java.io.IOException("connexion fermée trop tôt")
+            } finally {
+              c.disconnect()
+            }
+          } catch (e: Exception) {
+            if (++tries > TRIES) {
+              failures[index] = e
+              break
+            }
+            message = "Connexion lente ou coupée : reprise automatique là où elle s'était arrêtée…"
+            Thread.sleep(minOf(1_000L shl tries, 20_000L))
+          }
+        }
+      }.also { it.start() }
+    }
+    // Avancement : octets reçus, vitesse lissée, notification.
+    var lastBytes = 0L
+    var lastAt = SystemClock.elapsedRealtime()
+    while (workers.any { it.isAlive }) {
+      Thread.sleep(500)
+      val received = (0 until parts).sumOf { progress.get(it) }
+      val now = SystemClock.elapsedRealtime()
+      val instant = (received - lastBytes) * 1000.0 / (now - lastAt).coerceAtLeast(1)
+      speed = if (speed == 0.0) instant else speed * 0.7 + instant * 0.3
+      lastBytes = received
+      lastAt = now
+      done = received
+      if (instant > 0 && message.startsWith("Connexion")) message = ""
+      val percent = if (size > 0) (received * 100 / size).toInt() else -1
+      TransferService.show(context, detail(), percent, title)
+    }
+    done = (0 until parts).sumOf { progress.get(it) }
+    failures.firstOrNull { it != null }?.let { throw java.io.IOException("connexion interrompue trop souvent (" + it.message + ").") }
+    if (size > 0 && file.length() != size) throw java.io.IOException("fichier incomplet.")
+  }
+
+  /** « 45 % · 2,1 Mo/s · 25 s restantes » */
+  fun detail(): String {
+    val parts = mutableListOf<String>()
+    if (total > 0) parts.add((done * 100 / total).toString() + " %")
+    if (speed > 0) {
+      parts.add(if (speed >= 1_000_000) String.format(java.util.Locale.FRANCE, "%.1f Mo/s", speed / 1_000_000) else (speed / 1000).toInt().toString() + " ko/s")
+      if (total > done) {
+        val left = ((total - done) / speed).toLong()
+        if (left > 0) parts.add(if (left >= 60) (left / 60).toString() + " min " + (left % 60) + " s restantes" else left.toString() + " s restantes")
+      }
+    }
+    return parts.joinToString(" · ")
   }
 }
 
 /**
- * Mise à jour depuis l'appli (window.AndroidUpdate) : téléchargement par Android, puis
+ * Mise à jour depuis l'appli (window.AndroidUpdate) : téléchargement (ApkDownloader), puis
  * installation. Avancement renvoyé à la page par window.__mpUpdate(étape, valeur) :
- * « progress » (0 à 1, ou -1), « waiting » (message), « permission », « ready », « error ».
+ * « progress » (0 à 1, ou -1), « detail » (vitesse, temps restant), « waiting » (message),
+ * « permission », « ready », « error ».
  */
 class UpdateBridge(private val activity: Activity) {
   @Volatile private var installPending = false
 
   @JavascriptInterface
   fun download(url: String, version: String, sha256: String) {
-    val id = try {
+    try {
       Updates.download(activity, url, version, sha256)
     } catch (e: Exception) {
       report("error", JSONObject.quote(e.message ?: e.toString()))
       return
     }
     Updates.watchedByPage = true
-    Thread { watch(id, url, version, sha256) }.start()
+    Thread { watch() }.start()
   }
 
-  /** Échec passager (serveur de GitHub surchargé, réponse 5xx ; connexion coupée) : on
-   *  relance tout seul, de plus en plus espacé, avant d'abandonner. */
-  private fun transient(reason: Int): Boolean =
-    reason in 500..599 || reason == 408 || reason == 429 ||
-      reason == DownloadManager.ERROR_HTTP_DATA_ERROR ||
-      reason == DownloadManager.ERROR_CANNOT_RESUME ||
-      reason == DownloadManager.ERROR_UNKNOWN
-
-  private fun watch(firstId: Long, url: String, version: String, sha256: String) {
-    val delays = longArrayOf(10, 30, 60, 120)
-    var id = firstId
-    var attempt = 0
-    var damaged = 0
+  /** Avancement transmis à la page jusqu'à la fin, puis installation. */
+  private fun watch() {
     while (true) {
-      val state = Updates.query(activity, id)
-      if (state == null) {
-        Updates.watchedByPage = false
-        report("error", JSONObject.quote("Téléchargement annulé."))
-        return
-      }
-      val status = state[0].toInt()
-      when (status) {
-        DownloadManager.STATUS_SUCCESSFUL -> {
-          report("waiting", JSONObject.quote("Vérification du fichier…"))
-          if (!Updates.verifyApk(activity)) {
-            // Contenu différent de l'APK publié (téléchargement abîmé) : effacé, un nouvel essai.
-            if (damaged++ < 1) {
-              report("waiting", JSONObject.quote("Fichier abîmé pendant le téléchargement : nouvel essai…"))
-              id = try {
-                Updates.download(activity, url, version, sha256)
-              } catch (e: Exception) {
-                Updates.watchedByPage = false
-                report("error", JSONObject.quote(e.message ?: e.toString()))
-                return
-              }
-              continue
-            }
-            Updates.watchedByPage = false
-            report("error", JSONObject.quote("le fichier reçu ne correspond pas à la version publiée (abîmé deux fois). Réessaie plus tard ou sur un autre réseau."))
-            return
-          }
+      when (ApkDownloader.phase) {
+        "done" -> {
           Updates.watchedByPage = false
           report("progress", "1")
           activity.runOnUiThread { launchInstaller() }
           return
         }
-        DownloadManager.STATUS_FAILED -> {
-          val reason = state[1].toInt()
-          if (transient(reason) && attempt < delays.size) {
-            val wait = delays[attempt++]
-            for (left in wait downTo 1) {
-              report("waiting", JSONObject.quote("Serveur de GitHub surchargé : nouvel essai dans " + left + " s (" + attempt + "/" + delays.size + ")…"))
-              Thread.sleep(1000)
-            }
-            id = try {
-              Updates.download(activity, url, version, sha256)
-            } catch (e: Exception) {
-              Updates.watchedByPage = false
-              report("error", JSONObject.quote(e.message ?: e.toString()))
-              return
-            }
-            continue
-          }
+        "failed" -> {
           Updates.watchedByPage = false
-          report("error", JSONObject.quote(Updates.reasonText(status, reason)))
+          report("error", JSONObject.quote(ApkDownloader.message))
           return
         }
-        DownloadManager.STATUS_PAUSED ->
-          report("waiting", JSONObject.quote(Updates.reasonText(status, state[1].toInt())))
-        else -> report("progress", if (state[3] > 0) (state[2].toDouble() / state[3]).toString() else "-1")
+        else -> {
+          val total = ApkDownloader.total
+          report("progress", if (total > 0) (ApkDownloader.done.toDouble() / total).toString() else "-1")
+          report("detail", JSONObject.quote(ApkDownloader.detail()))
+          val message = ApkDownloader.message
+          if (message.isNotEmpty()) report("waiting", JSONObject.quote(message))
+        }
       }
       Thread.sleep(500)
     }
@@ -1372,15 +1489,16 @@ class TransferService : Service() {
     private const val NOTIFICATION_ID = 7302
     @Volatile var instance: TransferService? = null
 
-    fun show(context: Context, text: String, percent: Int) {
+    fun show(context: Context, text: String, percent: Int, title: String = "Partage en cours") {
       val running = instance
       if (running != null) {
-        running.update(text, percent)
+        running.update(text, percent, title)
         return
       }
       val intent = Intent(context, TransferService::class.java)
         .putExtra("text", text)
         .putExtra("percent", percent)
+        .putExtra("title", title)
       try {
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
       } catch (e: Exception) {
@@ -1401,7 +1519,11 @@ class TransferService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     instance = this
-    val notification = build(intent?.getStringExtra("text") ?: "Partage en cours", intent?.getIntExtra("percent", -1) ?: -1)
+    val notification = build(
+      intent?.getStringExtra("text") ?: "Partage en cours",
+      intent?.getIntExtra("percent", -1) ?: -1,
+      intent?.getStringExtra("title") ?: "Partage en cours",
+    )
     try {
       if (Build.VERSION.SDK_INT >= 29) {
         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -1415,11 +1537,11 @@ class TransferService : Service() {
     return START_NOT_STICKY
   }
 
-  fun update(text: String, percent: Int) {
-    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(text, percent))
+  fun update(text: String, percent: Int, title: String = "Partage en cours") {
+    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(text, percent, title))
   }
 
-  private fun build(text: String, percent: Int): Notification {
+  private fun build(text: String, percent: Int, title: String): Notification {
     val manager = getSystemService(NotificationManager::class.java)
     if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL) == null) {
       manager.createNotificationChannel(NotificationChannel(CHANNEL, "Partages", NotificationManager.IMPORTANCE_LOW))
@@ -1429,8 +1551,8 @@ class TransferService : Service() {
     }
     val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
     return builder
-      .setSmallIcon(android.R.drawable.stat_sys_upload)
-      .setContentTitle("Partage en cours")
+      .setSmallIcon(if (title.startsWith("Mise à jour")) android.R.drawable.stat_sys_download else android.R.drawable.stat_sys_upload)
+      .setContentTitle(title)
       .setContentText(text.take(200))
       .setContentIntent(open)
       .setOngoing(true)
@@ -2276,33 +2398,51 @@ class LockControl(context: Context, private val kind: String) : View(context) {
   }
 }
 
-/** Le lecteur plein écran affiché par-dessus l'écran verrouillé. */
+/**
+ * Le lecteur affiché par-dessus l'écran verrouillé, sur le modèle d'Apple Music :
+ * - vue « écran verrouillé » : la pochette remplit l'écran (léger mouvement pendant la
+ *   lecture), heure et date en haut, panneau translucide en bas (titre, avancement, commandes) ;
+ * - un appui sur le panneau ouvre la vue « lecteur » : fond aux couleurs de la pochette, petite
+ *   pochette et titre en haut, paroles synchronisées en grand, avancement et commandes en bas.
+ *   Glisser vers le bas ou retour revient à la première vue.
+ * Glisser vers le haut (ou retour depuis la première vue) demande le déverrouillage.
+ */
 class LockPlayerActivity : Activity() {
   private val main = Handler(Looper.getMainLooper())
-  private lateinit var backdrop: ImageView
-  private lateinit var cover: ImageView
-  private lateinit var title: TextView
-  private lateinit var artist: TextView
-  private lateinit var seek: SeekBar
-  private lateinit var elapsed: TextView
-  private lateinit var remaining: TextView
-  private lateinit var toggle: LockControl
+  private lateinit var root: FrameLayout
+  private lateinit var wallpaper: ImageView
+  private lateinit var blurred: ImageView
+  private lateinit var scrim: View
+  private lateinit var lockView: LinearLayout
+  private lateinit var playerView: LinearLayout
+  private lateinit var heroCover: ImageView
+  private lateinit var thumb: ImageView
+  private val titles = mutableListOf<TextView>()
+  private val artists = mutableListOf<TextView>()
+  private val seeks = mutableListOf<SeekBar>()
+  private val elapsedLabels = mutableListOf<TextView>()
+  private val remainingLabels = mutableListOf<TextView>()
+  private val toggles = mutableListOf<LockControl>()
+  private lateinit var lyricsScroll: android.widget.ScrollView
+  private lateinit var lyricsBox: LinearLayout
+  private val lyricLines = mutableListOf<TextView>()
+  private var lyricsKey: Any? = Unit
+  private var activeLine = -2
+  private var expanded = false
   private var dragging = false
-  private var side = 0
   private var downY = 0f
-  /** Pochette affichée ; valeur de départ impossible pour que la première soit toujours posée. */
   private var shownCover: Any? = Unit
+  private var drift: android.animation.ValueAnimator? = null
 
   private val listener: () -> Unit = { main.post { render() } }
   private val tick = object : Runnable {
     override fun run() {
       refreshProgress()
-      main.postDelayed(this, 500)
+      main.postDelayed(this, 250)
     }
   }
 
-  /** Déverrouillé (code, empreinte, visage) : le lecteur s'efface. Écran rallumé alors que
-   *  l'appareil n'était pas encore verrouillé : idem, on rend ce qui était à l'écran. */
+  /** Déverrouillé : le lecteur s'efface. Écran rallumé sans verrou : idem. */
   private val screen = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       when (intent.action) {
@@ -2327,8 +2467,16 @@ class LockPlayerActivity : Activity() {
     }
     LockScreen.cancelNotice(this)
     WindowCompat.setDecorFitsSystemWindows(window, false)
+    // Pochette jusque sous les barres d'état et de navigation, comme l'écran verrouillé.
+    window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+    @Suppress("DEPRECATION")
     window.statusBarColor = Color.TRANSPARENT
+    @Suppress("DEPRECATION")
     window.navigationBarColor = Color.TRANSPARENT
+    if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+    if (Build.VERSION.SDK_INT >= 28) {
+      window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+    }
     setContentView(build())
     val filter = IntentFilter().apply {
       addAction(Intent.ACTION_USER_PRESENT)
@@ -2347,72 +2495,21 @@ class LockPlayerActivity : Activity() {
       ellipsize = TextUtils.TruncateAt.END
     }
 
-  private fun build(): View {
-    val root = FrameLayout(this)
-    root.setBackgroundColor(Color.BLACK)
-    backdrop = ImageView(this).apply {
-      scaleType = ImageView.ScaleType.CENTER_CROP
-      if (Build.VERSION.SDK_INT >= 31) setRenderEffect(RenderEffect.createBlurEffect(90f, 90f, Shader.TileMode.CLAMP)) else alpha = 0.45f
+  private fun rounded(view: ImageView, radius: Float) {
+    view.clipToOutline = true
+    view.outlineProvider = object : ViewOutlineProvider() {
+      override fun getOutline(v: View, outline: Outline) = outline.setRoundRect(0, 0, v.width, v.height, dp(radius).toFloat())
     }
-    root.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
-    root.addView(View(this).apply {
-      background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x66000000, 0x33000000, 0xCC000000.toInt()))
-    }, FrameLayout.LayoutParams(-1, -1))
+  }
 
-    val column = LinearLayout(this).apply {
-      orientation = LinearLayout.VERTICAL
-      gravity = Gravity.CENTER_HORIZONTAL
-    }
-    root.addView(column, FrameLayout.LayoutParams(-1, -1))
-    ViewCompat.setOnApplyWindowInsetsListener(column) { v, insets ->
-      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-      v.setPadding(dp(28f), bars.top + dp(18f), dp(28f), bars.bottom + dp(14f))
-      insets
-    }
-
-    column.addView(TextClock(this).apply {
-      format12Hour = "HH:mm"
-      format24Hour = "HH:mm"
-      setTextColor(Color.WHITE)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 68f)
-      typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
-      gravity = Gravity.CENTER
-    })
-    column.addView(TextClock(this).apply {
-      format12Hour = "EEEE d MMMM"
-      format24Hour = "EEEE d MMMM"
-      setTextColor(Color.WHITE)
-      alpha = 0.8f
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-      gravity = Gravity.CENTER
-    })
-    column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
-
-    cover = ImageView(this).apply {
-      scaleType = ImageView.ScaleType.CENTER_CROP
-      setBackgroundColor(0x33FFFFFF)
-      clipToOutline = true
-      outlineProvider = object : ViewOutlineProvider() {
-        override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, dp(18f).toFloat())
-      }
-      elevation = dp(16f).toFloat()
-      contentDescription = "Pochette"
-    }
-    side = (minOf(resources.displayMetrics.widthPixels * 0.78f, resources.displayMetrics.heightPixels * 0.38f)).toInt()
-    column.addView(cover, LinearLayout.LayoutParams(side, side).apply { bottomMargin = dp(26f) })
-
-    title = label(22f, 1f, bold = true)
-    artist = label(16f, 0.72f)
-    val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    texts.addView(title)
-    texts.addView(artist)
-    column.addView(texts, LinearLayout.LayoutParams(-1, -2))
-
-    seek = SeekBar(this).apply {
+  /** Avancement (curseur et temps) et commandes, identiques dans les deux vues. */
+  private fun transport(): LinearLayout {
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    val seek = SeekBar(this).apply {
       progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
       progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x55FFFFFF)
       thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-      setPadding(0, dp(14f), 0, dp(6f))
+      setPadding(dp(4f), dp(10f), dp(4f), dp(4f))
       setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
         override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
           if (fromUser) showTimes(value.toLong(), bar.max.toLong())
@@ -2426,14 +2523,14 @@ class LockPlayerActivity : Activity() {
         }
       })
     }
-    column.addView(seek, LinearLayout.LayoutParams(-1, -2))
+    seeks.add(seek)
+    box.addView(seek, LinearLayout.LayoutParams(-1, -2))
     val times = FrameLayout(this)
-    elapsed = label(12f, 0.7f)
-    remaining = label(12f, 0.7f)
+    val elapsed = label(12f, 0.7f).also { elapsedLabels.add(it) }
+    val remaining = label(12f, 0.7f).also { remainingLabels.add(it) }
     times.addView(elapsed, FrameLayout.LayoutParams(-2, -2, Gravity.START))
     times.addView(remaining, FrameLayout.LayoutParams(-2, -2, Gravity.END))
-    column.addView(times, LinearLayout.LayoutParams(-1, -2))
-
+    box.addView(times, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(4f); marginEnd = dp(4f) })
     val controls = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER
@@ -2443,30 +2540,168 @@ class LockPlayerActivity : Activity() {
         contentDescription = description
         isClickable = true
         setOnClickListener { MediaCommands.send(command) }
-        controls.addView(this, LinearLayout.LayoutParams(dp(size), dp(size)).apply { marginStart = dp(14f); marginEnd = dp(14f) })
+        controls.addView(this, LinearLayout.LayoutParams(dp(size), dp(size)).apply { marginStart = dp(18f); marginEnd = dp(18f) })
       }
-    control("previous", 64f, "Précédent", "previous")
-    toggle = control("toggle", 84f, "Lecture ou pause", "toggle")
-    control("next", 64f, "Suivant", "next")
-    column.addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10f) })
+    control("previous", 56f, "Précédent", "previous")
+    toggles.add(control("toggle", 72f, "Lecture ou pause", "toggle"))
+    control("next", 56f, "Suivant", "next")
+    box.addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2f) })
+    return box
+  }
 
-    column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
-    column.addView(label(13f, 0.6f).apply {
-      text = "⌃\\nGlisser vers le haut pour déverrouiller"
-      isSingleLine = false
-      maxLines = 2
+  private fun titleBlock(titleSize: Float): LinearLayout {
+    val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    texts.addView(label(titleSize, 1f, bold = true).also { titles.add(it) })
+    texts.addView(label(titleSize - 3f, 0.72f).also { artists.add(it) })
+    return texts
+  }
+
+  private fun build(): View {
+    root = FrameLayout(this)
+    root.setBackgroundColor(0xFF050B1E.toInt())
+    // Fonds : pochette nette en plein écran (vue verrouillée), floutée (vue lecteur).
+    wallpaper = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+    root.addView(wallpaper, FrameLayout.LayoutParams(-1, -1))
+    blurred = ImageView(this).apply {
+      scaleType = ImageView.ScaleType.CENTER_CROP
+      alpha = 0f
+      if (Build.VERSION.SDK_INT >= 31) setRenderEffect(RenderEffect.createBlurEffect(110f, 110f, Shader.TileMode.CLAMP))
+    }
+    root.addView(blurred, FrameLayout.LayoutParams(-1, -1))
+    scrim = View(this).apply {
+      background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x88000000.toInt(), 0x00000000, 0x22000000, 0xCC000000.toInt()))
+    }
+    root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
+
+    // ---- Vue « écran verrouillé » ----
+    lockView = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER_HORIZONTAL
+    }
+    val clockRow = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER
-    }, LinearLayout.LayoutParams(-1, -2))
+    }
+    clockRow.addView(TextClock(this).apply {
+      format12Hour = "HH:mm"
+      format24Hour = "HH:mm"
+      setTextColor(Color.WHITE)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+      paint.isFakeBoldText = true
+    })
+    clockRow.addView(TextClock(this).apply {
+      format12Hour = "EEE d MMM"
+      format24Hour = "EEE d MMM"
+      setTextColor(Color.WHITE)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+      setPadding(dp(10f), 0, 0, 0)
+    })
+    lockView.addView(clockRow, LinearLayout.LayoutParams(-1, -2))
+    lockView.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+    // Pochette en grand quand il n'y a pas d'image de fond (dégradé de l'appli).
+    heroCover = ImageView(this).apply {
+      scaleType = ImageView.ScaleType.FIT_CENTER
+      visibility = View.GONE
+    }
+    val hero = (resources.displayMetrics.widthPixels * 0.42f).toInt()
+    lockView.addView(heroCover, LinearLayout.LayoutParams(hero, hero))
+    lockView.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+    // Panneau translucide : un appui ouvre le lecteur complet.
+    val card = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(dp(18f), dp(14f), dp(18f), dp(8f))
+      background = GradientDrawable().apply {
+        cornerRadius = dp(26f).toFloat()
+        setColor(0x66202020)
+        setStroke(dp(1f), 0x33FFFFFF)
+      }
+      isClickable = true
+      setOnClickListener { expand(true) }
+      contentDescription = "Ouvrir le lecteur et les paroles"
+    }
+    card.addView(titleBlock(17f))
+    card.addView(transport())
+    lockView.addView(card, LinearLayout.LayoutParams(-1, -2))
+    lockView.addView(label(12f, 0.65f).apply {
+      text = "Glisser vers le haut pour déverrouiller"
+      gravity = Gravity.CENTER
+    }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14f) })
+    root.addView(lockView, FrameLayout.LayoutParams(-1, -1))
 
-    // Glisser vers le haut n'importe où (hors curseur et commandes) : déverrouiller.
+    // ---- Vue « lecteur » (paroles) ----
+    playerView = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      visibility = View.GONE
+      alpha = 0f
+    }
+    val head = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      isClickable = true
+      setOnClickListener { expand(false) }
+      contentDescription = "Revenir à l'écran verrouillé"
+    }
+    thumb = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+    rounded(thumb, 8f)
+    head.addView(thumb, LinearLayout.LayoutParams(dp(58f), dp(58f)).apply { marginEnd = dp(14f) })
+    head.addView(titleBlock(17f), LinearLayout.LayoutParams(0, -2, 1f))
+    playerView.addView(View(this).apply {
+      background = GradientDrawable().apply {
+        cornerRadius = dp(3f).toFloat()
+        setColor(0x66FFFFFF)
+      }
+    }, LinearLayout.LayoutParams(dp(40f), dp(5f)).apply {
+      gravity = Gravity.CENTER_HORIZONTAL
+      bottomMargin = dp(14f)
+    })
+    playerView.addView(head, LinearLayout.LayoutParams(-1, -2))
+    lyricsScroll = android.widget.ScrollView(this).apply {
+      isVerticalScrollBarEnabled = false
+      isVerticalFadingEdgeEnabled = true
+      setFadingEdgeLength(dp(48f))
+    }
+    lyricsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    lyricsScroll.addView(lyricsBox, FrameLayout.LayoutParams(-1, -2))
+    playerView.addView(lyricsScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(18f); bottomMargin = dp(10f) })
+    playerView.addView(transport())
+    root.addView(playerView, FrameLayout.LayoutParams(-1, -1))
+
+    for (view in listOf<View>(lockView, playerView)) {
+      ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
+        val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        v.setPadding(dp(22f), bars.top + dp(14f), dp(22f), bars.bottom + dp(12f))
+        insets
+      }
+    }
+
+    // Gestes : vers le haut = déverrouiller ; vers le bas depuis le lecteur = revenir.
     root.setOnTouchListener { _, event ->
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> downY = event.y
-        MotionEvent.ACTION_UP -> if (downY - event.y > dp(110f)) unlock()
+        MotionEvent.ACTION_UP -> {
+          val dy = downY - event.y
+          if (dy > dp(110f)) unlock() else if (expanded && dy < -dp(110f)) expand(false)
+        }
       }
       true
     }
     return root
+  }
+
+  /** Passe d'une vue à l'autre, en fondu. */
+  private fun expand(on: Boolean) {
+    if (expanded == on) return
+    expanded = on
+    val show = if (on) playerView else lockView
+    val hide = if (on) lockView else playerView
+    show.visibility = View.VISIBLE
+    show.animate().alpha(1f).setDuration(260).start()
+    hide.animate().alpha(0f).setDuration(200).withEndAction { hide.visibility = View.GONE }.start()
+    blurred.animate().alpha(if (on) 1f else 0f).setDuration(300).start()
+    if (on) {
+      activeLine = -2
+      refreshProgress()
+    }
   }
 
   private fun unlock() {
@@ -2483,8 +2718,10 @@ class LockPlayerActivity : Activity() {
     }
   }
 
-  @Deprecated("Bouton retour : même effet que glisser vers le haut")
-  override fun onBackPressed() = unlock()
+  @Deprecated("Retour : revient à l'écran verrouillé, puis demande le déverrouillage")
+  override fun onBackPressed() {
+    if (expanded) expand(false) else unlock()
+  }
 
   override fun onResume() {
     super.onResume()
@@ -2496,10 +2733,12 @@ class LockPlayerActivity : Activity() {
   override fun onPause() {
     MediaService.removeListener(listener)
     main.removeCallbacks(tick)
+    drift?.pause()
     super.onPause()
   }
 
   override fun onDestroy() {
+    drift?.cancel()
     try {
       unregisterReceiver(screen)
     } catch (e: Exception) {
@@ -2507,51 +2746,130 @@ class LockPlayerActivity : Activity() {
     super.onDestroy()
   }
 
+  /** Mouvement lent de la pochette en fond pendant la lecture (sauf animations coupées). */
+  private fun driftWallpaper(playing: Boolean) {
+    if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return
+    val anim = drift ?: android.animation.ValueAnimator.ofFloat(1f, 1.09f).apply {
+      duration = 18_000
+      repeatMode = android.animation.ValueAnimator.REVERSE
+      repeatCount = android.animation.ValueAnimator.INFINITE
+      interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+      addUpdateListener {
+        val v = it.animatedValue as Float
+        wallpaper.scaleX = v
+        wallpaper.scaleY = v
+      }
+      drift = this
+    }
+    if (playing) {
+      if (!anim.isStarted) anim.start() else if (anim.isPaused) anim.resume()
+    } else if (anim.isRunning) {
+      anim.pause()
+    }
+  }
+
   private fun render() {
     val (info, _) = MediaService.current() ?: run {
-      // Plus rien à lire (morceau fermé, appli quittée) : place à l'écran verrouillé normal.
+      // Plus rien à lire : place à l'écran verrouillé normal.
       finish()
       return
     }
-    title.text = info.title
-    artist.text = info.artist
+    titles.forEach { it.text = info.title }
+    artists.forEach { it.text = info.artist }
     if (shownCover !== info.cover) {
       shownCover = info.cover
       val art = info.cover
       if (art != null) {
-        cover.background = null
-        cover.imageTintList = null
-        cover.scaleType = ImageView.ScaleType.CENTER_CROP
-        cover.setPadding(0, 0, 0, 0)
-        cover.setImageBitmap(art)
-        backdrop.background = null
-        backdrop.setImageBitmap(art)
+        wallpaper.background = null
+        wallpaper.setImageBitmap(art)
+        blurred.setImageBitmap(art)
+        thumb.background = null
+        thumb.imageTintList = null
+        thumb.setPadding(0, 0, 0, 0)
+        thumb.setImageBitmap(art)
+        heroCover.visibility = View.GONE
       } else {
-        // Morceau sans pochette : dégradé bleu de l'appli et note de musique, plutôt qu'un carré vide.
-        cover.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF3AA8FF.toInt(), 0xFF1F3B8F.toInt()))
-        cover.scaleType = ImageView.ScaleType.FIT_CENTER
-        cover.setPadding(side / 3, side / 3, side / 3, side / 3)
+        // Morceau sans pochette : dégradé bleu de l'appli et note de musique.
+        val gradient = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF1F6BFF.toInt(), 0xFF0B1E5B.toInt(), 0xFF050B1E.toInt()))
+        wallpaper.setImageDrawable(null)
+        wallpaper.background = gradient
+        blurred.setImageDrawable(null)
         val note = resources.getIdentifier("ic_stat_music", "drawable", packageName)
-        if (note != 0) cover.setImageResource(note) else cover.setImageDrawable(null)
-        cover.imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-        backdrop.setImageDrawable(null)
-        backdrop.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF1A3A8A.toInt(), 0xFF050B1E.toInt()))
+        heroCover.visibility = View.VISIBLE
+        if (note != 0) heroCover.setImageResource(note)
+        heroCover.imageTintList = android.content.res.ColorStateList.valueOf(0xCCFFFFFF.toInt())
+        thumb.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF3AA8FF.toInt(), 0xFF1F3B8F.toInt()))
+        thumb.setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
+        if (note != 0) thumb.setImageResource(note)
+        thumb.imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
       }
     }
-    toggle.playing = info.playing
-    // Comme sur iPhone : pochette un peu en retrait pendant la pause.
-    val scale = if (info.playing) 1f else 0.86f
-    cover.animate().scaleX(scale).scaleY(scale).setDuration(320).start()
-    seek.max = info.durationMs.coerceAtLeast(1).toInt()
+    toggles.forEach { it.playing = info.playing }
+    seeks.forEach { it.max = info.durationMs.coerceAtLeast(1).toInt() }
+    driftWallpaper(info.playing)
+    renderLyrics()
     refreshProgress()
+  }
+
+  /** Paroles du morceau (synchronisées : une ligne par entrée ; sinon le texte tel quel). */
+  private fun renderLyrics() {
+    val lyrics = MediaService.lyrics()
+    if (lyricsKey === lyrics) return
+    lyricsKey = lyrics
+    activeLine = -2
+    lyricsBox.removeAllViews()
+    lyricLines.clear()
+    val lines = lyrics?.lines.orEmpty()
+    if (lines.isNotEmpty()) {
+      for (line in lines) {
+        val view = TextView(this).apply {
+          text = line.second.ifBlank { "♪" }
+          setTextColor(Color.WHITE)
+          setTextSize(TypedValue.COMPLEX_UNIT_SP, 27f)
+          paint.isFakeBoldText = true
+          alpha = 0.3f
+          setPadding(0, dp(9f), 0, dp(9f))
+          setOnClickListener { MediaCommands.send("seek", line.first.coerceAtLeast(0)) }
+        }
+        lyricLines.add(view)
+        lyricsBox.addView(view, LinearLayout.LayoutParams(-1, -2))
+      }
+      lyricsBox.addView(View(this), LinearLayout.LayoutParams(1, resources.displayMetrics.heightPixels / 3))
+    } else {
+      lyricsBox.addView(TextView(this).apply {
+        text = lyrics?.plain?.takeIf { it.isNotBlank() } ?: "Pas de paroles pour ce morceau."
+        setTextColor(Color.WHITE)
+        alpha = 0.85f
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (lyrics?.plain.isNullOrBlank()) 18f else 22f)
+        setLineSpacing(0f, 1.25f)
+      }, LinearLayout.LayoutParams(-1, -2))
+    }
   }
 
   private fun refreshProgress() {
     if (dragging) return
     val (info, at) = MediaService.current() ?: return
     val position = (info.positionMs + if (info.playing) SystemClock.elapsedRealtime() - at else 0L).coerceIn(0L, info.durationMs.coerceAtLeast(0L))
-    seek.progress = position.toInt()
+    seeks.forEach { it.progress = position.toInt() }
     showTimes(position, info.durationMs)
+    if (expanded) highlight(position)
+  }
+
+  /** Ligne chantée en blanc plein, les autres estompées ; la ligne reste au tiers de l'écran. */
+  private fun highlight(position: Long) {
+    val lines = MediaService.lyrics()?.lines ?: return
+    if (lines.isEmpty() || lyricLines.size != lines.size) return
+    var index = -1
+    for (i in lines.indices) if (lines[i].first <= position) index = i else break
+    if (index == activeLine) return
+    activeLine = index
+    lyricLines.forEachIndexed { i, view ->
+      view.animate().alpha(if (i == index) 1f else if (i < index) 0.2f else 0.3f).setDuration(220).start()
+    }
+    val target = lyricLines.getOrNull(index.coerceAtLeast(0)) ?: return
+    lyricsScroll.post {
+      lyricsScroll.smoothScrollTo(0, (target.top - lyricsScroll.height / 3).coerceAtLeast(0))
+    }
   }
 
   private fun clock(ms: Long): String {
@@ -2560,8 +2878,8 @@ class LockPlayerActivity : Activity() {
   }
 
   private fun showTimes(position: Long, duration: Long) {
-    elapsed.text = clock(position)
-    remaining.text = "-" + clock(duration - position)
+    elapsedLabels.forEach { it.text = clock(position) }
+    remainingLabels.forEach { it.text = "-" + clock(duration - position) }
   }
 }
 `,
