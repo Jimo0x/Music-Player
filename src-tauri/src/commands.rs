@@ -133,6 +133,61 @@ pub fn scan_library(app: AppHandle, root: String) -> Result<Vec<Track>, String> 
     run_scan(&app, &root)
 }
 
+#[derive(Clone, Serialize)]
+struct CoverBackfillProgress {
+    done: u64,
+    total: u64,
+    found: u64,
+}
+
+/// Recherche une pochette pour les morceaux qui n'en ont pas (importés, ou téléchargés avant
+/// le correctif #25) : même recherche que la page Télécharger (titre et artiste), vignette du
+/// premier résultat embarquée dans le fichier déjà présent dans la bibliothèque, sans rien
+/// retélécharger. Avancement en événements « cover-backfill-progress » ; bibliothèque relue et
+/// mise en cache à la fin pour les morceaux retouchés. Renvoie le nombre de pochettes trouvées.
+#[tauri::command(async)]
+pub fn backfill_missing_covers(app: AppHandle) -> Result<u64, String> {
+    let state = app.state::<AppState>();
+    if state.backfilling_covers.swap(true, Ordering::SeqCst) {
+        return Err("Une recherche de pochettes est déjà en cours.".to_string());
+    }
+    struct Done<'a>(&'a std::sync::atomic::AtomicBool);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = Done(&state.backfilling_covers);
+
+    let missing: Vec<Track> = state.library.locked().iter().filter(|t| !t.has_cover && t.damage.is_none()).cloned().collect();
+    let total = missing.len() as u64;
+    let mut found = 0u64;
+    for (i, track) in missing.iter().enumerate() {
+        let _ = app.emit("cover-backfill-progress", CoverBackfillProgress { done: i as u64, total, found });
+        if library::backfill_cover(track).is_ok() {
+            found += 1;
+        }
+    }
+    let _ = app.emit("cover-backfill-progress", CoverBackfillProgress { done: total, total, found });
+
+    if found > 0 {
+        let tracks = {
+            let mut library = state.library.locked();
+            for track in library.iter_mut().filter(|t| !t.has_cover) {
+                if let Some(fresh) = library::read_track(Path::new(&track.path)) {
+                    *track = fresh;
+                }
+            }
+            library.clone()
+        };
+        if let Some(root) = state.library_root.locked().clone() {
+            let _ = library::save_cache(&state.library_cache_path(), &root, &tracks);
+        }
+        let _ = app.emit("library-updated", &tracks);
+    }
+    Ok(found)
+}
+
 /// Ouvre un fichier audio donné par le système (« Ouvrir avec Music Player ») : lu tout de
 /// suite, et ajouté à la bibliothèque s'il n'y était pas encore. Les archives de partage
 /// (`.mpshare`) passent par `import_share_bundle` à la place (voir `App.vue::openFile`,
