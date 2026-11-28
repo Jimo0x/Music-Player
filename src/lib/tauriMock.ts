@@ -10,7 +10,7 @@
 // atterrir dans le bundle livré à l'utilisateur.
 
 import pkg from "../../package.json";
-import type { InitialState, Lyrics, Playlist, PlaybackStatus, QueueView, RepeatMode, ShareImportResult, Track } from "./types";
+import type { ImmersiveProfiles, ImmersiveSettings, InitialState, Lyrics, Playlist, PlaybackStatus, QueueView, RepeatMode, ShareImportResult, Track } from "./types";
 
 const DEMO_ALBUMS = [
   { album: "Nuit Blanche", artist: "Les Ondes", year: 2021, colors: ["#1b1f4a", "#6a3cff", "#ff4fa3"] },
@@ -125,7 +125,24 @@ export function installTauriMock() {
   let volume = 1;
   let isPaused = true;
   let positionSecs = 0;
-  let eqGains: [number, number, number] = [0, 0, 0];
+  let eqGains: number[] = Array(10).fill(0);
+  const immersiveDefaults = (): ImmersiveSettings => ({
+    enabled: false,
+    rotation: true,
+    engine: "head",
+    speed: 10,
+    clockwise: true,
+    intensity: 0.85,
+    room: false,
+    room_preset: "concert",
+    room_size: 0.72,
+    room_damping: 0.45,
+    room_mix: 0.3,
+    room_predelay_ms: 25,
+  });
+  const immersive: ImmersiveProfiles = { global: immersiveDefaults(), playlists: {}, context: null };
+  const immersiveCopy = (): ImmersiveProfiles => JSON.parse(JSON.stringify(immersive));
+  let mockOutput: string | null = null;
   const dismissedLyrics = new Set<string>();
   const upgraded = new Set<string>();
   let alignModel = false;
@@ -371,6 +388,7 @@ export function installTauriMock() {
     share_image: ({ name }) => `/cache/partages/${name}.png`,
     save_image: ({ name }) => `C:/Users/Moi/Pictures/Music Player/${name}`,
     save_backup: ({ name }) => `C:/Users/Moi/Documents/${name}.mpsave`,
+    save_theme_pack: ({ name }) => `C:/Users/Moi/Documents/${name}.mptheme`,
     read_backup: () => {
       throw new Error("Lecture de fichier indisponible en mode démo.");
     },
@@ -407,6 +425,27 @@ export function installTauriMock() {
     delete_asset: ({ name }) => {
       assets.delete(name);
     },
+    // Forme d'onde factice mais stable pour un même morceau (couplets, refrains, fin).
+    track_waveform: ({ trackId }) => {
+      let seed = [...String(trackId)].reduce((a, c) => a + c.charCodeAt(0), 7);
+      return Array.from({ length: 160 }, (_, i) => {
+        seed = (seed * 9301 + 49297) % 233280;
+        const swell = 0.55 + 0.45 * Math.sin((i / 160) * Math.PI * 3);
+        return Math.round(10 + 245 * Math.min(1, swell * (0.6 + 0.4 * (seed / 233280))));
+      });
+    },
+    list_output_devices: () => ({ devices: ["Haut-parleurs (Realtek Audio)", "Casque (WH-1000XM4)", "NVIDIA High Definition Audio (HDMI)"], chosen: mockOutput }),
+    set_output_device: ({ name }) => {
+      mockOutput = (name as string | null) ?? null;
+    },
+    read_asset: async ({ name }) => {
+      const url = assets.get(String(name));
+      if (!url) throw "Fichier introuvable.";
+      const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+      let binary = "";
+      for (const b of bytes) binary += String.fromCharCode(b);
+      return btoa(binary);
+    },
     add_tracks_to_playlist: ({ playlistId, trackIds }) => {
       const pl = playlists.find((p) => p.id === playlistId);
       if (!pl) throw new Error("Playlist introuvable.");
@@ -430,6 +469,23 @@ export function installTauriMock() {
       eqGains = gains;
     },
     get_eq_gains: () => eqGains,
+
+    get_immersive: () => immersiveCopy(),
+    set_immersive: ({ settings }) => {
+      immersive.global = { ...settings };
+      return immersiveCopy();
+    },
+    set_playlist_immersive: ({ playlistId, settings }) => {
+      if (settings) immersive.playlists[playlistId] = { ...settings };
+      else delete immersive.playlists[playlistId];
+      return immersiveCopy();
+    },
+    set_immersive_context: ({ playlistId }) => {
+      immersive.context = playlistId ?? null;
+      return immersiveCopy();
+    },
+    set_immersive_bypass: () => undefined,
+    set_immersive_lite: () => undefined,
 
     toggle_favorite: ({ trackId }) => {
       const now = !favorites.has(trackId);

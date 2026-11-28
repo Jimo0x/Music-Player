@@ -3,6 +3,11 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { api } from "@/lib/api";
 import { ensureFont, fontStack, SYSTEM_FONT, type CustomFont } from "@/lib/fonts";
 import { BUILTIN_THEMES, DEFAULT_THEME_ID, isLight, themeVariables, withScheme, type FontRole, type Theme } from "@/lib/themes";
+import { defaultBackdrop, normalizeBackdrop, prepareBackdropImage, type BackdropSettings, type BackdropSource } from "@/lib/backdrop";
+import { defaultPattern, normalizePattern, type PatternSettings } from "@/lib/patterns";
+import { iconNameOf, normalizeIcons, sanitizeSvg, setCustomIcons, type CustomIcon } from "@/lib/iconPack";
+import { buildThemePack, type ParsedThemePack } from "@/lib/themePack";
+import { normalizeSeekStyle, type SeekStyle } from "@/lib/seekStyles";
 
 // Personnalisation de l'application : thème et mode clair / sombre, polices, boutons et
 // champs, icônes, profil, icône de l'application. Enregistrée côté Rust (appearance.json,
@@ -35,6 +40,14 @@ export interface AppearanceSettings {
   appIcon: string;
   /** Photo choisie comme icône de fenêtre (ordinateur). */
   appIconImage: string | null;
+  /** Arrière-plan de l'application (lot 0.12.0). */
+  backdrop: BackdropSettings;
+  /** Motif posé sur le fond (lot 0.12.0). */
+  pattern: PatternSettings;
+  /** Jeu d'icônes importé, par nom d'icône (lot 0.12.0). */
+  customIcons: Record<string, CustomIcon>;
+  /** Style de la barre de progression de « À l'écoute » (lot 0.13.0). */
+  seekStyle: SeekStyle;
 }
 
 const CACHE_KEY = "mp:appearance-vars";
@@ -55,6 +68,10 @@ export function defaultAppearance(): AppearanceSettings {
     profile: { name: "", avatar: null },
     appIcon: "origine",
     appIconImage: null,
+    backdrop: defaultBackdrop(),
+    pattern: defaultPattern(),
+    customIcons: {},
+    seekStyle: "classic",
   };
 }
 
@@ -93,6 +110,10 @@ function normalize(raw: unknown): AppearanceSettings {
     },
     appIcon: typeof o.appIcon === "string" && /^[a-z]{2,20}$/.test(o.appIcon) ? o.appIcon : base.appIcon,
     appIconImage: str(o.appIconImage),
+    backdrop: normalizeBackdrop(o.backdrop),
+    pattern: normalizePattern(o.pattern),
+    customIcons: normalizeIcons(o.customIcons),
+    seekStyle: normalizeSeekStyle(o.seekStyle),
   };
 }
 
@@ -207,6 +228,7 @@ export const useAppearanceStore = defineStore("appearance", {
       if (s.fonts.lyrics !== SYSTEM_FONT) vars["--font-lyrics"] = fontStack(s.fonts.lyrics, "display");
       if (s.lyricsScale !== 1) vars["--lyrics-scale"] = s.lyricsScale.toFixed(2);
       for (const id of Object.values(s.fonts)) void this.loadFont(id);
+      setCustomIcons(s.customIcons);
       const applied: Applied = {
         vars,
         light: this.light,
@@ -216,6 +238,8 @@ export const useAppearanceStore = defineStore("appearance", {
           fieldShape: s.fields.shape,
           fieldStyle: s.fields.style,
           icons: s.icons,
+          backdrop: s.backdrop.source,
+          pattern: s.pattern.id,
         },
       };
       setVariables(applied);
@@ -342,6 +366,107 @@ export const useAppearanceStore = defineStore("appearance", {
       await this.applyWindowIcon(true);
       return true;
     },
+    /** Fichiers SVG choisis : ceux qui portent le nom d'une icône de l'appli la remplacent. */
+    async importIcons(files: File[]): Promise<{ added: string[]; ignored: string[] }> {
+      const added: string[] = [];
+      const ignored: string[] = [];
+      const icons = { ...this.settings.customIcons };
+      for (const file of files) {
+        const name = iconNameOf(file.name);
+        const icon = name && file.size <= 64 * 1024 ? sanitizeSvg(await file.text()) : null;
+        if (name && icon) {
+          icons[name] = icon;
+          added.push(name);
+        } else {
+          ignored.push(file.name);
+        }
+      }
+      if (added.length) {
+        this.settings.customIcons = icons;
+        this.changed();
+      }
+      return { added, ignored };
+    },
+    clearIcons() {
+      this.settings.customIcons = {};
+      this.changed();
+    },
+    /** Paquet de thème complet de l'apparence actuelle, prêt à enregistrer (texte JSON). */
+    async exportThemePack(): Promise<string> {
+      const s = this.settings;
+      const pack = await buildThemePack(
+        {
+          theme: this.theme,
+          fonts: s.fonts,
+          customFonts: s.customFonts,
+          buttons: s.buttons,
+          fields: s.fields,
+          icons: s.icons,
+          pattern: s.pattern,
+          backdrop: s.backdrop,
+          customIcons: s.customIcons,
+        },
+        // Par le moteur Rust : la CSP n'autorise pas fetch() sur les fichiers locaux.
+        async (file) => Uint8Array.from(atob(await api.readAsset(file)), (c) => c.charCodeAt(0)),
+      );
+      return JSON.stringify(pack);
+    },
+    /** Applique un paquet reçu (déjà vérifié) : thème ajouté et choisi, polices et image
+     *  jointes enregistrées sur cet appareil, motif, fond, icônes et styles. */
+    async importThemePack(pack: ParsedThemePack) {
+      const s = this.settings;
+      const fontIds: (string | null)[] = [];
+      for (const f of pack.embeddedFonts) {
+        if (!f) {
+          fontIds.push(null);
+          continue;
+        }
+        const name = await api.importAsset("font", f.ext, f.bytes);
+        const id = `custom:${name}`;
+        s.customFonts.push({ id, label: f.label || "Police du thème", file: name });
+        fontIds.push(id);
+      }
+      for (const role of ["ui", "display", "lyrics"] as FontRole[]) {
+        const f = pack.fonts[role];
+        s.fonts[role] = "catalog" in f ? f.catalog : "embedded" in f ? (fontIds[f.embedded] ?? SYSTEM_FONT) : SYSTEM_FONT;
+      }
+      s.buttons = pack.look.buttons as AppearanceSettings["buttons"];
+      s.fields = pack.look.fields as AppearanceSettings["fields"];
+      s.icons = pack.look.icons as IconStyle;
+      s.pattern = pack.look.pattern;
+      s.customIcons = pack.look.customIcons;
+      const previousImage = s.backdrop.image;
+      let image = previousImage;
+      if (pack.look.backdropImage) {
+        image = await api.importAsset("image", pack.look.backdropImage.ext, pack.look.backdropImage.bytes);
+        if (previousImage) void api.deleteAsset(previousImage).catch(() => {});
+      }
+      s.backdrop = { ...pack.look.backdrop, image, source: pack.look.backdrop.source === "image" && !pack.look.backdropImage ? "none" : pack.look.backdrop.source };
+      this.saveTheme({ ...pack.theme, id: `perso-${Date.now().toString(36)}` });
+    },
+    setBackdropSource(source: BackdropSource) {
+      if (source === "image" && !this.settings.backdrop.image) return;
+      this.settings.backdrop.source = source;
+      this.changed();
+    },
+    /** Image de fond choisie : réduite, enregistrée, et l'ancienne supprimée. */
+    async setBackdropImage(file: Blob) {
+      const blob = await prepareBackdropImage(file);
+      const b = this.settings.backdrop;
+      b.image = await this.replaceImage(blob, b.image);
+      b.source = "image";
+      b.x = 50;
+      b.y = 50;
+      this.changed();
+    },
+    clearBackdropImage() {
+      const b = this.settings.backdrop;
+      const previous = b.image;
+      b.image = null;
+      if (b.source === "image") b.source = "none";
+      this.changed();
+      if (previous) void api.deleteAsset(previous).catch(() => {});
+    },
     /** Apparence d'une sauvegarde : tout sauf les fichiers propres à l'autre appareil (photo
      *  de profil, polices importées), qui gardent ceux de cet appareil. */
     restore(raw: unknown) {
@@ -360,6 +485,8 @@ export const useAppearanceStore = defineStore("appearance", {
         profile: { name: incoming.profile.name || mine.profile.name, avatar: mine.profile.avatar },
         appIcon: incoming.appIcon === "photo" ? mine.appIcon : incoming.appIcon,
         appIconImage: mine.appIconImage,
+        // L'image de fond est un fichier de l'autre appareil : on garde celle d'ici.
+        backdrop: { ...incoming.backdrop, image: mine.backdrop.image, source: incoming.backdrop.source === "image" && !mine.backdrop.image ? "none" : incoming.backdrop.source },
       };
       this.changed();
     },
@@ -369,7 +496,9 @@ export const useAppearanceStore = defineStore("appearance", {
       const profile = this.settings.profile;
       const appIcon = this.settings.appIcon;
       const appIconImage = this.settings.appIconImage;
-      this.settings = { ...defaultAppearance(), customThemes: keep, customFonts: fonts, profile, appIcon, appIconImage };
+      // L'image de fond importée reste disponible (le fond, lui, revient à « aucun »).
+      const backdrop = { ...defaultBackdrop(), image: this.settings.backdrop.image };
+      this.settings = { ...defaultAppearance(), customThemes: keep, customFonts: fonts, profile, appIcon, appIconImage, backdrop };
       this.changed();
     },
   },

@@ -2,10 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getVersion } from "@tauri-apps/api/app";
 import { RELEASES } from "@/lib/whatsNew";
-import { api } from "@/lib/api";
+import { api, onCoverBackfillProgress } from "@/lib/api";
 import { openDefaultApps } from "@/lib/androidMedia";
 import { formatCollection } from "@/lib/format";
-import { BAND_LABELS, EQ_PRESETS, useEqStore } from "@/stores/eq";
+import Equalizer from "@/components/Equalizer.vue";
+import Immersive from "@/components/Immersive.vue";
+import OutputDevices from "@/components/OutputDevices.vue";
 import { useLibraryStore } from "@/stores/library";
 import { useLyricsStore } from "@/stores/lyrics";
 import { usePlaylistsStore } from "@/stores/playlists";
@@ -17,12 +19,12 @@ import DamagedFiles from "@/components/DamagedFiles.vue";
 import BackupSection from "@/components/BackupSection.vue";
 import DevicesSection from "@/components/DevicesSection.vue";
 import NotificationsSection from "@/components/NotificationsSection.vue";
+import LanguageSection from "@/components/LanguageSection.vue";
 import AdminAccess from "@/components/AdminAccess.vue";
 import Icon from "@/components/Icon.vue";
 import LegalDialog from "@/components/LegalDialog.vue";
 
 const library = useLibraryStore();
-const eq = useEqStore();
 const lyrics = useLyricsStore();
 const updater = useUpdaterStore();
 const playlists = usePlaylistsStore();
@@ -31,9 +33,41 @@ const ui = useUiStore();
 
 const modelMo = computed(() => Math.round((lyrics.model?.bytes ?? 80_500_000) / 1_000_000));
 onMounted(() => void lyrics.refreshModel());
+// Ouvert sur une section précise (« Essayer » d'une nouveauté) : on y descend.
+onMounted(() => {
+  const section = ui.route.name === "settings" ? ui.route.section : undefined;
+  if (section) requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+});
 async function toggleAlign(on: boolean) {
   if (on) await lyrics.enableAlign();
   else lyrics.disableAlign();
+}
+
+// Pochettes manquantes (#25) : morceaux importés avant le correctif, ou dont la recherche
+// n'avait rien trouvé à l'époque.
+const missingCovers = computed(() => library.tracks.filter((t) => !t.has_cover && !t.damage).length);
+const backfilling = ref(false);
+const backfillProgress = ref<{ done: number; total: number; found: number } | null>(null);
+let offBackfill: (() => void) | undefined;
+onMounted(async () => {
+  offBackfill = await onCoverBackfillProgress((p) => {
+    backfillProgress.value = p;
+  });
+});
+onBeforeUnmount(() => offBackfill?.());
+async function backfillCovers() {
+  backfilling.value = true;
+  backfillProgress.value = null;
+  try {
+    // La bibliothèque se met à jour toute seule par l'événement « library-updated » (voir
+    // App.vue), avec les morceaux retouchés relus : pas besoin de relancer un scan ici.
+    const found = await api.backfillMissingCovers();
+    ui.notify(found > 0 ? `${found} pochette${found > 1 ? "s" : ""} retrouvée${found > 1 ? "s" : ""}.` : "Aucune pochette trouvée pour ces morceaux.");
+  } catch (e) {
+    ui.notify(`Recherche de pochettes impossible : ${e}`);
+  } finally {
+    backfilling.value = false;
+  }
 }
 
 const importing = ref(false);
@@ -160,6 +194,10 @@ const shortcuts = [
         <button type="button" class="pill pill-ghost" @click="ui.go({ name: 'spotify' })">
           <Icon name="import" :size="15" /> Importer de Spotify…
         </button>
+        <button v-if="missingCovers > 0" type="button" class="pill pill-ghost" :disabled="backfilling" @click="backfillCovers">
+          <Icon name="image" :size="15" />
+          {{ backfilling ? (backfillProgress ? `Recherche… ${backfillProgress.done}/${backfillProgress.total}` : "Recherche…") : `Retrouver ${missingCovers} pochette${missingCovers > 1 ? "s" : ""} manquante${missingCovers > 1 ? "s" : ""}` }}
+        </button>
       </div>
       <p v-if="library.error" class="error">{{ library.error }}</p>
       <label class="toggle">
@@ -233,6 +271,7 @@ const shortcuts = [
     </section>
 
     <DamagedFiles />
+    <LanguageSection />
     <DevicesSection />
     <NotificationsSection />
     <BackupSection />
@@ -297,18 +336,19 @@ const shortcuts = [
       </p>
     </section>
 
+    <section v-if="!onAndroid" class="section-card">
+      <h2><Icon name="volume" :size="17" /> Sortie audio</h2>
+      <OutputDevices />
+    </section>
+
     <section class="section-card">
       <h2><Icon name="eq" :size="17" /> Égaliseur</h2>
-      <div class="presets">
-        <button v-for="p in EQ_PRESETS" :key="p.name" type="button" class="chip" :class="{ on: eq.activePreset === p.name }" @click="eq.applyPreset(p.gains)">{{ p.name }}</button>
-      </div>
-      <div class="bands">
-        <label v-for="(label, i) in BAND_LABELS" :key="label" class="band">
-          <span class="db">{{ eq.gains[i] > 0 ? "+" : "" }}{{ eq.gains[i] }} dB</span>
-          <input type="range" min="-12" max="12" step="1" :value="eq.gains[i]" :aria-label="label" @input="eq.setGain(i as 0 | 1 | 2, Number(($event.target as HTMLInputElement).value))" />
-          <span>{{ label }}</span>
-        </label>
-      </div>
+      <Equalizer />
+    </section>
+
+    <section id="mode-immersif" class="section-card">
+      <h2><Icon name="orbit" :size="17" /> Mode immersif</h2>
+      <Immersive />
     </section>
 
     <section class="section-card">
@@ -433,29 +473,6 @@ const shortcuts = [
 .chip.on {
   background: var(--accent);
   color: #fff;
-}
-.bands {
-  display: flex;
-  gap: 40px;
-  padding-left: 8px;
-}
-.band {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: 12px;
-  color: var(--text-2);
-}
-.band input {
-  writing-mode: vertical-lr;
-  direction: rtl;
-  height: 120px;
-  accent-color: var(--accent);
-}
-.db {
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
 }
 .small {
   font-size: 12.5px;

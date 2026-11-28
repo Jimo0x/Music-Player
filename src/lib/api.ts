@@ -11,6 +11,8 @@ import type {
   FetchWanted,
   LinkPlaylist,
   MediaLink,
+  ImmersiveProfiles,
+  ImmersiveSettings,
   InitialState,
   Lyrics,
   LyricsCandidate,
@@ -62,6 +64,8 @@ export const api = {
   fetchClearFinished: () => invoke<number>("fetch_clear_finished"),
   pickLibraryFolder: () => invoke<string | null>("pick_library_folder"),
   scanLibrary: (root: string) => invoke<Track[]>("scan_library", { root }),
+  /** Recherche une pochette pour les morceaux qui n'en ont pas (#25). Renvoie le nombre trouvé. */
+  backfillMissingCovers: () => invoke<number>("backfill_missing_covers"),
   getLibrary: () => invoke<Track[]>("get_library"),
   openAudioFile: (path: string) => invoke<Track | null>("open_audio_file", { path }),
   getCover: (path: string, trackId: string) => invoke<string | null>("get_cover", { path, trackId }),
@@ -120,6 +124,14 @@ export const api = {
       ? invoke<string>("import_asset", { kind, ext, data: await toBase64(bytes) })
       : invoke<string>("import_asset", bytes, { headers: { "x-kind": kind, "x-ext": ext } }),
   deleteAsset: (name: string) => invoke<void>("delete_asset", { name }),
+  /** Contenu d'un fichier importé (base64), pour le joindre à un paquet de thème. */
+  readAsset: (name: string) => invoke<string>("read_asset", { name }),
+  /** Forme d'onde d'un morceau (160 barres de 0 à 255), calculée une fois puis gardée. */
+  trackWaveform: (trackId: string) => invoke<number[]>("track_waveform", { trackId }),
+  /** Sorties audio du système et celle choisie (ordinateur). */
+  listOutputDevices: () => invoke<{ devices: string[]; chosen: string | null }>("list_output_devices"),
+  /** Change de sortie audio (null : celle du système) ; le morceau reprend au même endroit. */
+  setOutputDevice: (name: string | null) => invoke<void>("set_output_device", { name }),
   deletePlaylist: (id: string) => invoke<void>("delete_playlist", { id }),
   renamePlaylist: (id: string, name: string) => invoke<void>("rename_playlist", { id, name }),
   addToPlaylist: (playlistId: string, trackId: string) =>
@@ -131,8 +143,18 @@ export const api = {
   moveTrackInPlaylist: (playlistId: string, from: number, to: number) =>
     invoke<void>("move_track_in_playlist", { playlistId, from, to }),
 
-  setEqGains: (gains: [number, number, number]) => invoke<void>("set_eq_gains", { gains }),
-  getEqGains: () => invoke<[number, number, number]>("get_eq_gains"),
+  setEqGains: (gains: number[]) => invoke<void>("set_eq_gains", { gains }),
+  getEqGains: () => invoke<number[]>("get_eq_gains"),
+
+  getImmersive: () => invoke<ImmersiveProfiles>("get_immersive"),
+  setImmersive: (settings: ImmersiveSettings) => invoke<ImmersiveProfiles>("set_immersive", { settings }),
+  /** Ambiance propre à une playlist ; null : elle suit les réglages globaux. */
+  setPlaylistImmersive: (playlistId: string, settings: ImmersiveSettings | null) =>
+    invoke<ImmersiveProfiles>("set_playlist_immersive", { playlistId, settings }),
+  /** Playlist d'où vient la lecture lancée (null : ailleurs). */
+  setImmersiveContext: (playlistId: string | null) => invoke<ImmersiveProfiles>("set_immersive_context", { playlistId }),
+  setImmersiveBypass: (on: boolean) => invoke<void>("set_immersive_bypass", { on }),
+  setImmersiveLite: (on: boolean) => invoke<void>("set_immersive_lite", { on }),
 
   /** Inverse l'état « aimé » d'un morceau ; renvoie le nouvel état. */
   toggleFavorite: (trackId: string) => invoke<boolean>("toggle_favorite", { trackId }),
@@ -141,6 +163,8 @@ export const api = {
   addFavorites: (trackIds: string[]) => invoke<number>("add_favorites", { trackIds }),
   /** Sauvegarde (.mpsave) : enregistrée (chemin, null si annulé), lue, écoute fusionnée. */
   saveBackup: (json: string, name: string) => invoke<string | null>("save_backup", { json, name }),
+  /** Paquet de thème complet (.mptheme) : « Enregistrer sous » ou feuille de partage (Android). */
+  saveThemePack: (json: string, name: string) => invoke<string | null>("save_theme_pack", { json, name }),
   readBackup: (path: string) => invoke<string>("read_backup", { path }),
   importListens: (listens: import("./recap").Listen[]) => invoke<number>("import_listens", { listens }),
   /** Visualiseur : spectre du son joué (32 bandes, 0 à 255 ; vide en pause). */
@@ -234,6 +258,17 @@ export async function onAlignEvents(handlers: {
       off1();
       off2();
     };
+  } catch {
+    return () => {};
+  }
+}
+
+/** Avancement de la recherche de pochettes manquantes (#25). */
+export async function onCoverBackfillProgress(
+  handler: (p: { done: number; total: number; found: number }) => void,
+): Promise<UnlistenFn> {
+  try {
+    return await listen<{ done: number; total: number; found: number }>("cover-backfill-progress", (e) => handler(e.payload));
   } catch {
     return () => {};
   }

@@ -11,6 +11,8 @@ import { SCROLLER } from "@/lib/virtual";
 import { useAmbienceStore } from "@/stores/ambience";
 import { useAppearanceStore } from "@/stores/appearance";
 import { useEqStore } from "@/stores/eq";
+import { useImmersiveStore } from "@/stores/immersive";
+import { lite } from "@/lib/perf";
 import { useFavoritesStore } from "@/stores/favorites";
 import { useLibraryStore } from "@/stores/library";
 import { useLyricsStore } from "@/stores/lyrics";
@@ -19,6 +21,7 @@ import { usePlaylistsStore } from "@/stores/playlists";
 import { useShareStore } from "@/stores/share";
 import { useUiStore } from "@/stores/ui";
 import { useUpdaterStore } from "@/stores/updater";
+import AppBackdrop from "@/components/AppBackdrop.vue";
 import Icon from "@/components/Icon.vue";
 import MobileBar from "@/components/MobileBar.vue";
 import MobileTop from "@/components/MobileTop.vue";
@@ -77,6 +80,9 @@ const friends = useFriendsStore();
 const sync = useSyncStore();
 const share = useShareStore();
 const eq = useEqStore();
+const immersive = useImmersiveStore();
+// Mode léger : réverbération allégée (moitié moins de filtres).
+watch(lite, (on) => void api.setImmersiveLite(on).catch(() => undefined), { immediate: true });
 const appearance = useAppearanceStore();
 const ui = useUiStore();
 const baladeur = useBaladeurStore();
@@ -341,6 +347,7 @@ onMounted(async () => {
   playlists.setFromInitialState(initial.playlists);
   favorites.setFromInitialState(initial.favorites);
   eq.setFromInitialState(initial.eq_gains);
+  void immersive.load();
   player.setFromInitialState({
     current_track: initial.current_track,
     position_secs: initial.position_secs,
@@ -419,6 +426,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="ready" class="app" :class="{ mobile: ui.isMobile, 'has-track': !!player.currentTrack }">
+    <AppBackdrop />
     <Sidebar v-if="!ui.isMobile" ref="sidebar" />
 
     <div class="main">
@@ -553,6 +561,8 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: 236px 1fr;
   background: var(--bg-content);
+  /* L'arrière-plan choisi (AppBackdrop, z-index -1) passe sous l'interface, au-dessus de ce fond. */
+  isolation: isolate;
 }
 .app.mobile {
   grid-template-columns: 1fr;
@@ -602,6 +612,12 @@ onBeforeUnmount(() => {
 /* Thème d'origine : palette de Persona 3 Reload. Thème personnalisé : son propre fond. */
 :root[data-themed] .content.home {
   background: var(--home-bg);
+}
+/* Arrière-plan ou motif choisi : l'accueil le laisse voir au lieu de le couvrir de son dégradé. */
+:root[data-backdrop="image"] .content.home,
+:root[data-backdrop="artwork"] .content.home,
+:root[data-pattern]:not([data-pattern="none"]) .content.home {
+  background: transparent !important;
 }
 :root:not([data-themed]) .content.home {
   --accent: #3fb8ff;
