@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.15.0",
+    "date": "2026-11-28",
+    "items": [
+      "Écran verrouillé (Android) : un lecteur plein écran comme sur iPhone. La pochette remplit l'écran, avec le titre, l'avancement et les commandes en bas ; un appui ouvre les paroles synchronisées en grand. À activer dans Réglages, « Écran verrouillé ».",
+      "Mises à jour (Android) : le téléchargement est bien plus rapide et reprend là où il s'était arrêté après une coupure, au lieu de tout recommencer. La vitesse et le temps restant s'affichent."
+    ]
+  },
+  {
     "version": "0.14.1",
     "date": "2026-11-27",
     "items": [
