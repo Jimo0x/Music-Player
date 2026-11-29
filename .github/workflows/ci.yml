@@ -116,7 +116,7 @@ jobs:
       # la version n'a pas de nouveautés.
       - name: Texte de la version
         run: node scripts/release-notes.mjs "${GITHUB_REF_NAME}" > release-notes.md
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           name: "Music Player ${{ github.ref_name }}"
           body_path: release-notes.md
@@ -353,13 +353,13 @@ jobs:
           sign armv7 Music-Player-android-armv7.apk
           ls -la Music-Player-android*.apk
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: music-player-android
           path: "Music-Player-android*.apk"
 
       - name: Ajout des APK à la release
         if: startsWith(github.ref, 'refs/tags/app-v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: "Music-Player-android*.apk"
