@@ -17,6 +17,8 @@ export const useUpdaterStore = defineStore("updater", {
     /** Part téléchargée (0 à 1), ou null si la taille est inconnue. */
     progress: null as number | null,
     message: null as string | null,
+    /** Android : vitesse et temps restant du téléchargement (« 2,1 Mo/s · 25 s restantes »). */
+    detail: null as string | null,
     /** Le téléchargement a échoué : « Réessayer » ou « Télécharger avec le navigateur ». */
     failed: false,
   }),
@@ -51,6 +53,7 @@ export const useUpdaterStore = defineStore("updater", {
       this.installing = true;
       this.progress = null;
       this.message = null;
+      this.detail = null;
       this.failed = false;
       const url = this.available?.url;
       if (url && window.AndroidUpdate) {
@@ -58,6 +61,8 @@ export const useUpdaterStore = defineStore("updater", {
           if (stage === "progress") {
             this.progress = Number(value) >= 0 ? Number(value) : null;
             this.message = null;
+          } else if (stage === "detail") {
+            this.detail = String(value) || null;
           } else if (stage === "waiting") {
             this.message = String(value);
           } else if (stage === "permission") {

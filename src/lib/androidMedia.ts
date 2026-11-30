@@ -6,6 +6,7 @@
 import { watch } from "vue";
 import { api } from "./api";
 import type { usePlayerStore } from "@/stores/player";
+import { useLyricsStore } from "@/stores/lyrics";
 
 interface AndroidMediaBridge {
   update(json: string): void;
@@ -13,6 +14,8 @@ interface AndroidMediaBridge {
   keepScreenOn(on: boolean): void;
   insets?(): string;
   takeOpenedFile?(): string;
+  /** Paroles du morceau en cours pour le lecteur de l'écran verrouillé ("" : aucune). */
+  lyrics?(json: string): void;
 }
 
 interface AndroidUpdateBridge {
@@ -60,6 +63,8 @@ declare global {
     __mpDeleted?: (ok: boolean) => void;
     __mpSystemDark?: (dark: boolean) => void;
     AndroidMedia?: AndroidMediaBridge;
+    /** Lecteur plein écran sur l'écran verrouillé (option). */
+    AndroidLockScreen?: { available(): boolean; enabled(): boolean; allowed(): boolean; setEnabled(on: boolean): void; openPermission(): void };
     AndroidUpdate?: AndroidUpdateBridge;
     __mpMedia?: (command: string, arg: number) => void;
     __mpUpdate?: (stage: string, value: number | string) => void;
@@ -268,6 +273,23 @@ export function installAndroidMedia(player: Player) {
     () => void publish(),
     { immediate: true },
   );
+  // Paroles pour le lecteur de l'écran verrouillé (Android) : lignes au moment où elles
+  // s'affichent dans l'appli (décalage choisi et avance de 150 ms compris).
+  if (typeof bridge.lyrics === "function") {
+    const lyricsStore = useLyricsStore();
+    watch(
+      () => [player.currentTrack?.id, lyricsStore.trackId, lyricsStore.lyrics, lyricsStore.offsetMs] as const,
+      ([trackId, lyricsFor, lyrics, offset]) => {
+        if (!trackId || lyricsFor !== trackId || !lyrics || lyrics.instrumental) {
+          bridge.lyrics!("");
+          return;
+        }
+        const lines = (lyrics.synced ?? []).map((l) => [Math.max(0, l.time_ms - offset - 150), l.text]);
+        bridge.lyrics!(JSON.stringify({ lines, plain: lines.length ? "" : (lyrics.plain ?? "") }));
+      },
+      { immediate: true },
+    );
+  }
   // Position de la barre de progression de l'écran verrouillé après un saut.
   player.$onAction(({ name, after }) => {
     if (name === "seek") after(() => void publish());
