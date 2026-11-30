@@ -49,9 +49,15 @@ pub fn register_and_open_settings() -> Result<(), String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let err = |e: std::io::Error| format!("Inscription auprès de Windows impossible : {e}");
 
-    let (prog, _) = hkcu.create_subkey(format!(r"Software\Classes\{PROG_ID}")).map_err(err)?;
+    let (prog, _) = hkcu
+        .create_subkey(format!(r"Software\Classes\{PROG_ID}"))
+        .map_err(err)?;
     prog.set_value("", &"Fichier audio").map_err(err)?;
-    prog.create_subkey("DefaultIcon").map_err(err)?.0.set_value("", &format!("\"{exe}\",0")).map_err(err)?;
+    prog.create_subkey("DefaultIcon")
+        .map_err(err)?
+        .0
+        .set_value("", &format!("\"{exe}\",0"))
+        .map_err(err)?;
     prog.create_subkey(r"shell\open\command")
         .map_err(err)?
         .0
@@ -61,7 +67,11 @@ pub fn register_and_open_settings() -> Result<(), String> {
     let caps_path = format!(r"Software\Clients\Media\{APP}\Capabilities");
     let (caps, _) = hkcu.create_subkey(&caps_path).map_err(err)?;
     caps.set_value("ApplicationName", &APP).map_err(err)?;
-    caps.set_value("ApplicationDescription", &"Lecteur de musique local avec paroles synchronisées").map_err(err)?;
+    caps.set_value(
+        "ApplicationDescription",
+        &"Lecteur de musique local avec paroles synchronisées",
+    )
+    .map_err(err)?;
     let (assoc, _) = caps.create_subkey("FileAssociations").map_err(err)?;
     for ext in ASSOCIATED {
         assoc.set_value(format!(".{ext}"), &PROG_ID).map_err(err)?;
@@ -81,9 +91,17 @@ pub fn register_and_open_settings() -> Result<(), String> {
     // L'Explorateur relit les associations.
     unsafe {
         use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
-        SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null());
+        SHChangeNotify(
+            SHCNE_ASSOCCHANGED as i32,
+            SHCNF_IDLIST,
+            std::ptr::null(),
+            std::ptr::null(),
+        );
     }
-    let settings = format!("ms-settings:defaultapps?registeredAppUser={}", APP.replace(' ', "%20"));
+    let settings = format!(
+        "ms-settings:defaultapps?registeredAppUser={}",
+        APP.replace(' ', "%20")
+    );
     std::process::Command::new("explorer")
         .arg(settings)
         .spawn()
@@ -106,7 +124,10 @@ mod tests {
         let song = dir.path().join("Chanson.flac");
         std::fs::write(&song, b"x").unwrap();
         let song = song.to_string_lossy().to_string();
-        assert_eq!(file_from_args(&["app.exe", "--flag", &song]), Some(song.clone()));
+        assert_eq!(
+            file_from_args(&["app.exe", "--flag", &song]),
+            Some(song.clone())
+        );
         assert_eq!(file_from_args(&["app.exe"]), None);
         assert_eq!(file_from_args(&["app.exe", "C:/nulle/part.mp3"]), None);
         let text = dir.path().join("notes.txt");

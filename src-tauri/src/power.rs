@@ -18,8 +18,14 @@ impl KeepAwake {
         self.on = playing;
         #[cfg(windows)]
         unsafe {
-            use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
-            SetThreadExecutionState(if playing { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
+            use windows_sys::Win32::System::Power::{
+                SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
+            };
+            SetThreadExecutionState(if playing {
+                ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+            } else {
+                ES_CONTINUOUS
+            });
         }
     }
 }

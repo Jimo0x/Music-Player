@@ -13,7 +13,9 @@ use std::time::Duration;
 
 /// Nombre de bandes et leurs fréquences centrales (Hz), une par octave.
 pub const BANDS: usize = 10;
-pub const BAND_FREQS: [f32; BANDS] = [32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
+pub const BAND_FREQS: [f32; BANDS] = [
+    32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+];
 /// Largeur d'une octave : les bandes voisines se recouvrent juste assez pour une courbe lisse.
 const Q: f32 = 1.41;
 
@@ -23,7 +25,9 @@ pub type Gains = [f32; BANDS];
 /// Réglage d'une ancienne version à 3 bandes (basses 120 Hz, médiums 1 kHz, aigus 8 kHz),
 /// réparti sur les bandes les plus proches.
 pub fn from_three([bass, mid, treble]: [f32; 3]) -> Gains {
-    [bass, bass, bass, bass, mid, mid, mid, treble, treble, treble]
+    [
+        bass, bass, bass, bass, mid, mid, mid, treble, treble, treble,
+    ]
 }
 
 /// Gains lus d'un fichier : 10 valeurs, ou 3 d'une ancienne version (converties) ; bornés.
@@ -37,11 +41,19 @@ pub fn gains_from_values(values: &[f32]) -> Option<Gains> {
         3 => from_three([values[0], values[1], values[2]]),
         _ => return None,
     };
-    Some(gains.map(|g| if g.is_finite() { g.clamp(-12.0, 12.0) } else { 0.0 }))
+    Some(gains.map(|g| {
+        if g.is_finite() {
+            g.clamp(-12.0, 12.0)
+        } else {
+            0.0
+        }
+    }))
 }
 
 /// Désérialisation tolérante (session.json d'une version à 3 bandes).
-pub fn deserialize_gains<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Gains, D::Error> {
+pub fn deserialize_gains<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Gains, D::Error> {
     let values: Vec<f32> = serde::Deserialize::deserialize(deserializer)?;
     Ok(gains_from_values(&values).unwrap_or([0.0; BANDS]))
 }
@@ -110,7 +122,12 @@ pub fn new_eq_gains(initial: Gains) -> EqGains {
 fn compute_active(sample_rate: f32, gains: &Gains) -> Vec<(usize, BiquadCoeffs)> {
     (0..BANDS)
         .filter(|&i| gains[i].abs() >= 0.05 && BAND_FREQS[i] < sample_rate * 0.45)
-        .map(|i| (i, peaking_eq_coeffs(sample_rate, BAND_FREQS[i], Q, gains[i])))
+        .map(|i| {
+            (
+                i,
+                peaking_eq_coeffs(sample_rate, BAND_FREQS[i], Q, gains[i]),
+            )
+        })
         .collect()
 }
 
@@ -350,10 +367,16 @@ mod tests {
 
     #[test]
     fn old_three_band_settings_are_spread_over_ten_bands() {
-        assert_eq!(gains_from_values(&[6.0, -2.0, 3.0]).unwrap(), [6.0, 6.0, 6.0, 6.0, -2.0, -2.0, -2.0, 3.0, 3.0, 3.0]);
+        assert_eq!(
+            gains_from_values(&[6.0, -2.0, 3.0]).unwrap(),
+            [6.0, 6.0, 6.0, 6.0, -2.0, -2.0, -2.0, 3.0, 3.0, 3.0]
+        );
         let ten: Vec<f32> = (0..10).map(|i| i as f32).collect();
         assert_eq!(gains_from_values(&ten).unwrap()[9], 9.0);
-        assert_eq!(gains_from_values(&[40.0, f32::NAN, -40.0]).unwrap()[0], 12.0);
+        assert_eq!(
+            gains_from_values(&[40.0, f32::NAN, -40.0]).unwrap()[0],
+            12.0
+        );
         assert_eq!(gains_from_values(&[40.0, f32::NAN, -40.0]).unwrap()[5], 0.0);
         assert!(gains_from_values(&[1.0, 2.0]).is_none());
     }
@@ -363,12 +386,16 @@ mod tests {
         // Sinusoïde pure à 64 Hz puis à 8 kHz, bande de 64 Hz montée de 12 dB.
         let rms_after = |freq: f32| {
             let n = 44_100;
-            let input: Vec<f32> = (0..n).map(|i| (2.0 * std::f32::consts::PI * freq * i as f32 / 44_100.0).sin() * 0.25).collect();
+            let input: Vec<f32> = (0..n)
+                .map(|i| (2.0 * std::f32::consts::PI * freq * i as f32 / 44_100.0).sin() * 0.25)
+                .collect();
             let mut gains = [0.0; BANDS];
             gains[1] = 12.0;
-            let out: Vec<f32> = EqSource::new(TestSource::new(input, 44_100, 1), new_eq_gains(gains)).collect();
+            let out: Vec<f32> =
+                EqSource::new(TestSource::new(input, 44_100, 1), new_eq_gains(gains)).collect();
             let tail = &out[n / 2..];
-            (tail.iter().map(|s| s * s).sum::<f32>() / tail.len() as f32).sqrt() / (0.25 / 2f32.sqrt())
+            (tail.iter().map(|s| s * s).sum::<f32>() / tail.len() as f32).sqrt()
+                / (0.25 / 2f32.sqrt())
         };
         let low = rms_after(64.0);
         let high = rms_after(8000.0);
@@ -381,8 +408,20 @@ mod tests {
         let mut gains = [0.0; BANDS];
         gains[5] = 3.0;
         gains[9] = 6.0;
-        assert_eq!(compute_active(44_100.0, &gains).iter().map(|(b, _)| *b).collect::<Vec<_>>(), vec![5, 9]);
+        assert_eq!(
+            compute_active(44_100.0, &gains)
+                .iter()
+                .map(|(b, _)| *b)
+                .collect::<Vec<_>>(),
+            vec![5, 9]
+        );
         // 16 kHz n'est pas sous 0,45 × 22 050 Hz : sautée.
-        assert_eq!(compute_active(22_050.0, &gains).iter().map(|(b, _)| *b).collect::<Vec<_>>(), vec![5]);
+        assert_eq!(
+            compute_active(22_050.0, &gains)
+                .iter()
+                .map(|(b, _)| *b)
+                .collect::<Vec<_>>(),
+            vec![5]
+        );
     }
 }

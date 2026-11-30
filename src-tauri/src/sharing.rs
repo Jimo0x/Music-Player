@@ -3,9 +3,9 @@
 //! à exporter depuis un appareil puis importer sur un autre (fichier transmis par
 //! messagerie, câble, Bluetooth… ou la feuille de partage du système sur Android).
 
-use crate::state::Locked;
 use crate::library::{self, Track};
 use crate::state::AppState;
+use crate::state::Locked;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -91,7 +91,10 @@ fn write_bundle(
     let mut used_names: HashSet<String> = HashSet::new();
     for (i, track) in tracks.iter().enumerate() {
         let source = Path::new(&track.path);
-        let ext = source.extension().and_then(|e| e.to_str()).unwrap_or("audio");
+        let ext = source
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("audio");
         let base = format!(
             "{:03} - {} - {}",
             i + 1,
@@ -111,7 +114,8 @@ fn write_bundle(
             .map_err(|e| format!("Lecture de « {} » impossible : {e}", track.title))?;
         zip.start_file(format!("pistes/{filename}"), options)
             .map_err(|e| e.to_string())?;
-        std::io::copy(&mut audio, &mut zip).map_err(|e| format!("Lecture de « {} » impossible : {e}", track.title))?;
+        std::io::copy(&mut audio, &mut zip)
+            .map_err(|e| format!("Lecture de « {} » impossible : {e}", track.title))?;
 
         manifest_tracks.push(ManifestTrack {
             title: track.title.clone(),
@@ -128,9 +132,15 @@ fn write_bundle(
         });
     }
 
-    let manifest = Manifest { kind: kind.to_string(), name: name.to_string(), theme, tracks: manifest_tracks };
+    let manifest = Manifest {
+        kind: kind.to_string(),
+        name: name.to_string(),
+        theme,
+        tracks: manifest_tracks,
+    };
     let json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
-    zip.start_file("manifest.json", options).map_err(|e| e.to_string())?;
+    zip.start_file("manifest.json", options)
+        .map_err(|e| e.to_string())?;
     zip.write_all(&json).map_err(|e| e.to_string())?;
 
     zip.finish().map_err(|e| e.to_string())?;
@@ -146,10 +156,18 @@ pub fn export_track(state: &AppState, dest: &Path, track_id: &str) -> Result<(),
 
 /// Exporte plusieurs morceaux d'un coup (copie vers un autre de mes appareils). Ceux qui ne
 /// sont plus dans la bibliothèque sont ignorés.
-pub fn export_tracks(state: &AppState, dest: &Path, name: &str, track_ids: &[String]) -> Result<usize, String> {
+pub fn export_tracks(
+    state: &AppState,
+    dest: &Path,
+    name: &str,
+    track_ids: &[String],
+) -> Result<usize, String> {
     let tracks: Vec<Track> = {
         let library = state.library.locked();
-        track_ids.iter().filter_map(|id| library.iter().find(|t| &t.id == id).cloned()).collect()
+        track_ids
+            .iter()
+            .filter_map(|id| library.iter().find(|t| &t.id == id).cloned())
+            .collect()
     };
     if tracks.is_empty() {
         return Err("Aucun de ces morceaux n'est encore sur cet appareil.".to_string());
@@ -172,16 +190,31 @@ pub fn playlist_parts(state: &AppState, playlist_id: &str) -> Result<PlaylistPar
     let (name, theme, ids) = {
         let store = state.playlists.locked();
         let playlist = store.get(playlist_id).ok_or("Playlist introuvable.")?;
-        (playlist.name.clone(), Some(playlist.theme.clone()), playlist.track_ids.clone())
+        (
+            playlist.name.clone(),
+            Some(playlist.theme.clone()),
+            playlist.track_ids.clone(),
+        )
     };
     let tracks: Vec<Track> = {
         let library = state.library.locked();
-        ids.iter().filter_map(|id| library.iter().find(|t| &t.id == id).cloned()).collect()
+        ids.iter()
+            .filter_map(|id| library.iter().find(|t| &t.id == id).cloned())
+            .collect()
     };
     if tracks.is_empty() {
-        return Err("Cette playlist est vide (ou ses morceaux ne sont plus dans la bibliothèque).".to_string());
+        return Err(
+            "Cette playlist est vide (ou ses morceaux ne sont plus dans la bibliothèque)."
+                .to_string(),
+        );
     }
-    Ok((name, theme, split_parts(tracks, |t| fs::metadata(&t.path).map(|m| m.len()).unwrap_or(0))))
+    Ok((
+        name,
+        theme,
+        split_parts(tracks, |t| {
+            fs::metadata(&t.path).map(|m| m.len()).unwrap_or(0)
+        }),
+    ))
 }
 
 fn split_parts(tracks: Vec<Track>, size_of: impl Fn(&Track) -> u64) -> Vec<Vec<Track>> {
@@ -204,7 +237,12 @@ fn split_parts(tracks: Vec<Track>, size_of: impl Fn(&Track) -> u64) -> Vec<Vec<T
 }
 
 /// Exporte une partie de playlist (envoi par cycles).
-pub fn export_playlist_part(dest: &Path, name: &str, theme: Option<String>, tracks: &[Track]) -> Result<(), String> {
+pub fn export_playlist_part(
+    dest: &Path,
+    name: &str,
+    theme: Option<String>,
+    tracks: &[Track],
+) -> Result<(), String> {
     write_bundle(dest, "playlist", name, theme, tracks)
 }
 
@@ -215,14 +253,23 @@ pub fn export_playlist(state: &AppState, dest: &Path, playlist_id: &str) -> Resu
     let (name, theme, ids) = {
         let store = state.playlists.locked();
         let playlist = store.get(playlist_id).ok_or("Playlist introuvable.")?;
-        (playlist.name.clone(), Some(playlist.theme.clone()), playlist.track_ids.clone())
+        (
+            playlist.name.clone(),
+            Some(playlist.theme.clone()),
+            playlist.track_ids.clone(),
+        )
     };
     let tracks: Vec<Track> = {
         let library = state.library.locked();
-        ids.iter().filter_map(|id| library.iter().find(|t| &t.id == id).cloned()).collect()
+        ids.iter()
+            .filter_map(|id| library.iter().find(|t| &t.id == id).cloned())
+            .collect()
     };
     if tracks.is_empty() {
-        return Err("Cette playlist est vide (ou ses morceaux ne sont plus dans la bibliothèque).".to_string());
+        return Err(
+            "Cette playlist est vide (ou ses morceaux ne sont plus dans la bibliothèque)."
+                .to_string(),
+        );
     }
     write_bundle(dest, "playlist", &name, theme, &tracks)
 }
@@ -237,7 +284,9 @@ pub fn imports_dir(data_dir: &Path) -> PathBuf {
 /// « Music » propre à l'appli, que donne Tauri, est invisible des autres applis).
 pub fn public_music_dir(desktop: Option<PathBuf>) -> Option<PathBuf> {
     if cfg!(target_os = "android") {
-        let root = std::env::var_os("EXTERNAL_STORAGE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/storage/emulated/0"));
+        let root = std::env::var_os("EXTERNAL_STORAGE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/storage/emulated/0"));
         return Some(root.join("Music"));
     }
     desktop
@@ -286,8 +335,16 @@ fn writable(dir: &Path) -> bool {
 /// Déplace (ou copie puis efface, d'un stockage à l'autre) un fichier vers `dir`, sous un nom
 /// libre ; renvoie son nouveau chemin.
 fn move_into(source: &Path, dir: &Path) -> std::io::Result<PathBuf> {
-    let stem = source.file_stem().and_then(|s| s.to_str()).unwrap_or("Morceau").to_string();
-    let ext = source.extension().and_then(|e| e.to_str()).unwrap_or("audio").to_string();
+    let stem = source
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Morceau")
+        .to_string();
+    let ext = source
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("audio")
+        .to_string();
     let mut dest = dir.join(format!("{stem}.{ext}"));
     let mut n = 1;
     while dest.exists() {
@@ -321,7 +378,9 @@ pub fn move_received(state: &AppState) -> Vec<(String, String)> {
     if new_dir == old_dir || !old_dir.is_dir() {
         return Vec::new();
     }
-    let Ok(entries) = fs::read_dir(&old_dir) else { return Vec::new() };
+    let Ok(entries) = fs::read_dir(&old_dir) else {
+        return Vec::new();
+    };
     let mut moved = Vec::new();
     {
         let mut library = state.library.locked();
@@ -330,7 +389,9 @@ pub fn move_received(state: &AppState) -> Vec<(String, String)> {
             if !path.is_file() || !library::is_supported(&path) {
                 continue;
             }
-            let Ok(dest) = move_into(&path, &new_dir) else { continue };
+            let Ok(dest) = move_into(&path, &new_dir) else {
+                continue;
+            };
             let old_id = library::track_id_for_path(&path);
             let new_id = library::track_id_for_path(&dest);
             if let Some(track) = library.iter_mut().find(|t| t.id == old_id) {
@@ -385,7 +446,11 @@ pub fn import_bundle(state: &AppState, source: &Path) -> Result<ImportResult, St
 
 /// Comme `import_bundle`, mais une playlist reçue en plusieurs parties (envoi par cycles)
 /// complète la playlist déjà créée par la première partie (`into`) au lieu d'en créer une.
-pub fn import_bundle_into(state: &AppState, source: &Path, into: Option<&str>) -> Result<ImportResult, String> {
+pub fn import_bundle_into(
+    state: &AppState,
+    source: &Path,
+    into: Option<&str>,
+) -> Result<ImportResult, String> {
     import_bundle_part(state, source, into, &[])
 }
 
@@ -394,7 +459,12 @@ pub fn import_bundle_into(state: &AppState, source: &Path, into: Option<&str>) -
 /// « morceau déjà là » : deux morceaux distincts aux mêmes étiquettes, répartis dans deux
 /// parties, arrivent tous les deux (avant, le second était fusionné avec le premier et la
 /// playlist perdait un morceau : 103 envoyés, 97 reçus).
-pub fn import_bundle_part(state: &AppState, source: &Path, into: Option<&str>, fresh: &[String]) -> Result<ImportResult, String> {
+pub fn import_bundle_part(
+    state: &AppState,
+    source: &Path,
+    into: Option<&str>,
+    fresh: &[String],
+) -> Result<ImportResult, String> {
     let file = fs::File::open(source).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|_| "Ce fichier n'est pas une archive de partage valide.".to_string())?;
@@ -404,7 +474,11 @@ pub fn import_bundle_part(state: &AppState, source: &Path, into: Option<&str>, f
             .by_name("manifest.json")
             .map_err(|_| "Archive de partage invalide (manifeste manquant).".to_string())?;
         let mut content = String::new();
-        entry.by_ref().take(MAX_MANIFEST).read_to_string(&mut content).map_err(|e| e.to_string())?;
+        entry
+            .by_ref()
+            .take(MAX_MANIFEST)
+            .read_to_string(&mut content)
+            .map_err(|e| e.to_string())?;
         serde_json::from_str(&content).map_err(|e| e.to_string())?
     };
     drop(archive);
@@ -426,7 +500,15 @@ pub fn import_bundle_part(state: &AppState, source: &Path, into: Option<&str>, f
         .locked()
         .iter()
         .filter(|t| !fresh.contains(&t.id))
-        .map(|t| (t.title.clone(), t.artist.clone(), t.album.clone(), t.duration_secs, t.id.clone()))
+        .map(|t| {
+            (
+                t.title.clone(),
+                t.artist.clone(),
+                t.album.clone(),
+                t.duration_secs,
+                t.id.clone(),
+            )
+        })
         .collect();
     for entry in &manifest.tracks {
         // Déjà importé (même titre/artiste/album) : on réutilise la piste existante, sans
@@ -458,14 +540,22 @@ pub fn import_bundle_part(state: &AppState, source: &Path, into: Option<&str>, f
         };
 
         let safe_name = sanitize_filename(&format!("{} - {}", entry.artist, entry.title));
-        let ext = Path::new(&entry.file).extension().and_then(|e| e.to_str()).unwrap_or("audio");
+        let ext = Path::new(&entry.file)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("audio");
         let mut local_path = dest_dir.join(format!("{safe_name}.{ext}"));
         let mut n = 1;
         while local_path.exists() {
             local_path = dest_dir.join(format!("{safe_name} ({n}).{ext}"));
             n += 1;
         }
-        let written = fs::File::create(&local_path).and_then(|mut out| std::io::copy(&mut zip_file.by_ref().take(crate::transfer::MAX_SIZE), &mut out));
+        let written = fs::File::create(&local_path).and_then(|mut out| {
+            std::io::copy(
+                &mut zip_file.by_ref().take(crate::transfer::MAX_SIZE),
+                &mut out,
+            )
+        });
         drop(zip_file);
         if written.is_err() {
             let _ = fs::remove_file(&local_path);
@@ -512,10 +602,15 @@ pub fn import_bundle_part(state: &AppState, source: &Path, into: Option<&str>, f
     let mut duplicates = 0usize;
     let playlist_id = if manifest.kind == "playlist" {
         let mut store = state.playlists.locked();
-        let existing = into.filter(|id| store.get(id).is_some()).map(str::to_string);
-        let id = existing.unwrap_or_else(|| store.create(manifest.name.clone(), manifest.theme.clone()));
+        let existing = into
+            .filter(|id| store.get(id).is_some())
+            .map(str::to_string);
+        let id =
+            existing.unwrap_or_else(|| store.create(manifest.name.clone(), manifest.theme.clone()));
         // Une playlist ne garde un morceau qu'une fois : ce qui n'y entre pas est un doublon.
-        let added = store.add_tracks(&id, imported_ids.clone()).unwrap_or(imported_ids.len());
+        let added = store
+            .add_tracks(&id, imported_ids.clone())
+            .unwrap_or(imported_ids.len());
         duplicates = imported_ids.len() - added.min(imported_ids.len());
         let _ = store.save(&state.playlists_path());
         Some(id)
@@ -582,19 +677,36 @@ mod tests {
         let old_id = track.id.clone();
         state.library.locked().push(track);
         let pl = state.playlists.locked().create("Funk".into(), None);
-        state.playlists.locked().add_track(&pl, old_id.clone()).unwrap();
+        state
+            .playlists
+            .locked()
+            .add_track(&pl, old_id.clone())
+            .unwrap();
         state.favorites.locked().toggle(&old_id);
 
         state.music_dir = Some(music.path().to_path_buf());
         let moved = move_received(&state);
 
-        let visible = music.path().join("Music Player").join("Reçus").join("A - Lemon.mp3");
-        assert!(visible.is_file(), "le fichier est dans Musique/Music Player/Reçus");
-        assert!(!old_dir.exists(), "l'ancien dossier privé est vidé puis retiré");
+        let visible = music
+            .path()
+            .join("Music Player")
+            .join("Reçus")
+            .join("A - Lemon.mp3");
+        assert!(
+            visible.is_file(),
+            "le fichier est dans Musique/Music Player/Reçus"
+        );
+        assert!(
+            !old_dir.exists(),
+            "l'ancien dossier privé est vidé puis retiré"
+        );
         let new_id = library::track_id_for_path(&visible);
         assert_eq!(moved, vec![(old_id.clone(), new_id.clone())]);
         assert_eq!(state.library.locked()[0].path, visible.to_string_lossy());
-        assert_eq!(state.playlists.locked().get(&pl).unwrap().track_ids, vec![new_id.clone()]);
+        assert_eq!(
+            state.playlists.locked().get(&pl).unwrap().track_ids,
+            vec![new_id.clone()]
+        );
         assert!(state.favorites.locked().is_favorite(&new_id));
         assert!(!state.favorites.locked().is_favorite(&old_id));
         // Deuxième lancement : plus rien à déplacer.
@@ -627,7 +739,10 @@ mod tests {
         });
         let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
         let options = SimpleFileOptions::default();
-        for (name, content) in [("pistes/virus.exe", b"MZ".as_slice()), ("pistes/vrai.mp3", b"son".as_slice())] {
+        for (name, content) in [
+            ("pistes/virus.exe", b"MZ".as_slice()),
+            ("pistes/vrai.mp3", b"son".as_slice()),
+        ] {
             zip.start_file(name, options).unwrap();
             zip.write_all(content).unwrap();
         }
@@ -639,7 +754,10 @@ mod tests {
         assert_eq!(result.added_tracks, 1);
         assert_eq!(result.skipped_tracks, 1);
         assert_eq!(result.track_ids.len(), 1);
-        let names: Vec<String> = fs::read_dir(imports_dir(dir.path())).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+        let names: Vec<String> = fs::read_dir(imports_dir(dir.path()))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
         assert_eq!(names.len(), 1);
         assert!(names[0].ends_with(".mp3"));
     }
@@ -673,13 +791,27 @@ mod tests {
 
     #[test]
     fn playlist_is_split_into_parts_by_weight_and_count() {
-        let tracks: Vec<Track> = (0..90).map(|i| track_at(format!("/x/{i}.mp3"), &format!("T{i}"), "A")).collect();
+        let tracks: Vec<Track> = (0..90)
+            .map(|i| track_at(format!("/x/{i}.mp3"), &format!("T{i}"), "A"))
+            .collect();
         // 90 petits morceaux : 40 + 40 + 10.
         let parts = super::split_parts(tracks.clone(), |_| 1_000_000);
-        assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), vec![40, 40, 10]);
+        assert_eq!(
+            parts.iter().map(Vec::len).collect::<Vec<_>>(),
+            vec![40, 40, 10]
+        );
         // Morceaux de 60 Mo : 2 par partie (150 Mo au plus), un morceau énorme reste seul.
-        let parts = super::split_parts(tracks[..5].to_vec(), |t| if t.title == "T2" { 400 * 1024 * 1024 } else { 60 * 1024 * 1024 });
-        assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), vec![2, 1, 2]);
+        let parts = super::split_parts(tracks[..5].to_vec(), |t| {
+            if t.title == "T2" {
+                400 * 1024 * 1024
+            } else {
+                60 * 1024 * 1024
+            }
+        });
+        assert_eq!(
+            parts.iter().map(Vec::len).collect::<Vec<_>>(),
+            vec![2, 1, 2]
+        );
         assert_eq!(parts.iter().flatten().count(), 5, "aucun morceau perdu");
     }
 
@@ -687,11 +819,30 @@ mod tests {
     fn a_later_part_completes_the_playlist_of_the_first() {
         let source_dir = tempfile::tempdir().unwrap();
         let t1 = track_at(write_audio(source_dir.path(), "un.mp3"), "Un", "Artiste");
-        let t2 = track_at(write_audio(source_dir.path(), "deux.mp3"), "Deux", "Artiste");
+        let t2 = track_at(
+            write_audio(source_dir.path(), "deux.mp3"),
+            "Deux",
+            "Artiste",
+        );
         let bundles = tempfile::tempdir().unwrap();
-        let (a, b) = (bundles.path().join("1.mpshare"), bundles.path().join("2.mpshare"));
-        super::export_playlist_part(&a, "Grosse", Some("ocean".into()), std::slice::from_ref(&t1)).unwrap();
-        super::export_playlist_part(&b, "Grosse", Some("ocean".into()), std::slice::from_ref(&t2)).unwrap();
+        let (a, b) = (
+            bundles.path().join("1.mpshare"),
+            bundles.path().join("2.mpshare"),
+        );
+        super::export_playlist_part(
+            &a,
+            "Grosse",
+            Some("ocean".into()),
+            std::slice::from_ref(&t1),
+        )
+        .unwrap();
+        super::export_playlist_part(
+            &b,
+            "Grosse",
+            Some("ocean".into()),
+            std::slice::from_ref(&t2),
+        )
+        .unwrap();
         let other_dir = tempfile::tempdir().unwrap();
         let other = make_state(other_dir.path());
         let first = super::import_bundle_into(&other, &a, None).unwrap();
@@ -708,9 +859,16 @@ mod tests {
         // Playlist avec deux morceaux distincts aux mêmes étiquettes, tombés dans deux parties.
         let source_dir = tempfile::tempdir().unwrap();
         let t1 = track_at(write_audio(source_dir.path(), "un.mp3"), "Même", "Artiste");
-        let t2 = track_at(write_audio(source_dir.path(), "un-bis.mp3"), "Même", "Artiste");
+        let t2 = track_at(
+            write_audio(source_dir.path(), "un-bis.mp3"),
+            "Même",
+            "Artiste",
+        );
         let bundles = tempfile::tempdir().unwrap();
-        let (a, b) = (bundles.path().join("1.mpshare"), bundles.path().join("2.mpshare"));
+        let (a, b) = (
+            bundles.path().join("1.mpshare"),
+            bundles.path().join("2.mpshare"),
+        );
         super::export_playlist_part(&a, "Doublons", None, std::slice::from_ref(&t1)).unwrap();
         super::export_playlist_part(&b, "Doublons", None, std::slice::from_ref(&t2)).unwrap();
         let other_dir = tempfile::tempdir().unwrap();
@@ -719,7 +877,11 @@ mod tests {
         let id = first.playlist_id.clone().unwrap();
         let second = super::import_bundle_part(&other, &b, Some(&id), &first.track_ids).unwrap();
         assert_eq!((second.merged_tracks, second.duplicate_tracks), (0, 0));
-        assert_eq!(other.playlists.locked().get(&id).unwrap().track_ids.len(), 2, "les deux arrivent");
+        assert_eq!(
+            other.playlists.locked().get(&id).unwrap().track_ids.len(),
+            2,
+            "les deux arrivent"
+        );
 
         // Un morceau déjà là avant l'envoi reste fusionné, et compté comme tel.
         let again = super::import_bundle_part(&other, &a, None, &[]).unwrap();
@@ -740,7 +902,10 @@ mod tests {
         // La même partie reçue de nouveau (reprise) dans la même playlist : rien en double.
         let second = super::import_bundle_part(&other, &a, Some(&id), &[]).unwrap();
         assert_eq!((second.merged_tracks, second.duplicate_tracks), (1, 1));
-        assert_eq!(other.playlists.locked().get(&id).unwrap().track_ids.len(), 1);
+        assert_eq!(
+            other.playlists.locked().get(&id).unwrap().track_ids.len(),
+            1
+        );
     }
 
     #[test]
@@ -757,7 +922,9 @@ mod tests {
         {
             let mut store = PlaylistStore::default();
             let id = store.create("Ma Playlist".to_string(), Some("ocean".to_string()));
-            store.add_tracks(&id, vec![t1.id.clone(), t2.id.clone()]).unwrap();
+            store
+                .add_tracks(&id, vec![t1.id.clone(), t2.id.clone()])
+                .unwrap();
             *state.playlists.locked() = store;
         }
 
@@ -785,13 +952,25 @@ mod tests {
         // Deux fichiers distincts aux mêmes étiquettes (fréquent) : la playlist reçue garde
         // les deux, et un nouveau scan de la bibliothèque ne perd pas les morceaux reçus.
         let source_dir = tempfile::tempdir().unwrap();
-        let t1 = track_at(write_audio(source_dir.path(), "un.mp3"), "Même titre", "Artiste");
-        let t2 = track_at(write_audio(source_dir.path(), "deux.mp3"), "Même titre", "Artiste");
+        let t1 = track_at(
+            write_audio(source_dir.path(), "un.mp3"),
+            "Même titre",
+            "Artiste",
+        );
+        let t2 = track_at(
+            write_audio(source_dir.path(), "deux.mp3"),
+            "Même titre",
+            "Artiste",
+        );
         let state_dir = tempfile::tempdir().unwrap();
         let state = make_state(state_dir.path());
         *state.library.locked() = vec![t1.clone(), t2.clone()];
         let playlist_id = state.playlists.locked().create("J-Pop".to_string(), None);
-        state.playlists.locked().add_tracks(&playlist_id, vec![t1.id.clone(), t2.id.clone()]).unwrap();
+        state
+            .playlists
+            .locked()
+            .add_tracks(&playlist_id, vec![t1.id.clone(), t2.id.clone()])
+            .unwrap();
         let bundle_dir = tempfile::tempdir().unwrap();
         let bundle_path = bundle_dir.path().join("playlist.mpshare");
         export_playlist(&state, &bundle_path, &playlist_id).unwrap();
@@ -799,16 +978,29 @@ mod tests {
         let other_dir = tempfile::tempdir().unwrap();
         let other_state = make_state(other_dir.path());
         let result = import_bundle(&other_state, &bundle_path).unwrap();
-        let ids = other_state.playlists.locked().get(&result.playlist_id.unwrap()).unwrap().track_ids.clone();
+        let ids = other_state
+            .playlists
+            .locked()
+            .get(&result.playlist_id.unwrap())
+            .unwrap()
+            .track_ids
+            .clone();
         assert_eq!(ids.len(), 2);
 
         // Rescan d'un dossier de musique sans rapport : les morceaux reçus restent.
         let music = tempfile::tempdir().unwrap();
         let previous = other_state.library.locked().clone();
-        let rescanned =
-            library::scan_library_with_extras(music.path(), &[imports_dir(other_dir.path())], &previous, |_, _| {});
+        let rescanned = library::scan_library_with_extras(
+            music.path(),
+            &[imports_dir(other_dir.path())],
+            &previous,
+            |_, _| {},
+        );
         for id in &ids {
-            assert!(rescanned.iter().any(|t| &t.id == id), "morceau reçu perdu au rescan");
+            assert!(
+                rescanned.iter().any(|t| &t.id == id),
+                "morceau reçu perdu au rescan"
+            );
         }
     }
 

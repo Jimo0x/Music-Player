@@ -88,7 +88,10 @@ pub(crate) fn quiet(command: &mut Command) -> &mut Command {
 /// Message affiché quand un format demande `ffmpeg` et qu'il est absent.
 pub fn missing_ffmpeg_message(path: &Path) -> String {
     if cfg!(target_os = "android") {
-        return format!("Le format .{} n'est pas pris en charge sur Android.", extension_of(path));
+        return format!(
+            "Le format .{} n'est pas pris en charge sur Android.",
+            extension_of(path)
+        );
     }
     format!(
         "Le format .{} demande ffmpeg, introuvable sur cet ordinateur. Installez-le \
@@ -107,11 +110,15 @@ pub fn is_dolby_mp4(path: &Path) -> bool {
     if !matches!(extension_of(path).as_str(), "m4a" | "m4b" | "mp4") {
         return false;
     }
-    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
     let found = |bytes: &[u8]| {
         bytes.windows(12).any(|w| {
-            (&w[..4] == b"ec-3" || &w[..4] == b"ac-3") && w[4..10].iter().all(|b| *b == 0) && w[10..12] == [0, 1]
+            (&w[..4] == b"ec-3" || &w[..4] == b"ac-3")
+                && w[4..10].iter().all(|b| *b == 0)
+                && w[10..12] == [0, 1]
         })
     };
     let mut head = Vec::new();
@@ -246,7 +253,11 @@ mod tests {
         assert!(is_dolby_mp4(&dolby));
         // Les mêmes lettres au hasard dans le son ne suffisent pas.
         let aac = dir.path().join("aac.m4a");
-        std::fs::write(&aac, [vec![1u8; 100], b"ec-3abcdef".to_vec(), vec![1u8; 100]].concat()).unwrap();
+        std::fs::write(
+            &aac,
+            [vec![1u8; 100], b"ec-3abcdef".to_vec(), vec![1u8; 100]].concat(),
+        )
+        .unwrap();
         assert!(!is_dolby_mp4(&aac));
         // Autres extensions : jamais regardées.
         let flac = dir.path().join("dolby.flac");

@@ -44,9 +44,13 @@ async function toggleAlign(on: boolean) {
 }
 
 // Pochettes manquantes (#25) : morceaux importés avant le correctif, ou dont la recherche
-// n'avait rien trouvé à l'époque. `library.tracks` écarte déjà les vocaux et enregistrements
-// (voir `sortKinds`) : on ne lance jamais de recherche YouTube sur un vocal WhatsApp.
-const missingCoverIds = computed(() => library.tracks.filter((t) => !t.has_cover && !t.damage).map((t) => t.id));
+// n'avait rien trouvé à l'époque. `library.tracks` n'écarte les vocaux/enregistrements que si
+// le réglage « séparer les vocaux » est actif (voir `sortKinds`) : on filtre donc aussi
+// explicitement par genre ici, pour ne jamais lancer de recherche YouTube sur un vocal WhatsApp,
+// que ce réglage soit activé ou non.
+const missingCoverIds = computed(() =>
+  library.tracks.filter((t) => !t.has_cover && !t.damage && library.kindOf(t) === "musique").map((t) => t.id),
+);
 const missingCovers = computed(() => missingCoverIds.value.length);
 const backfilling = ref(false);
 const backfillProgress = ref<{ done: number; total: number; found: number } | null>(null);

@@ -15,7 +15,10 @@ use std::time::Duration;
 use crate::bounded::{self, Bounded};
 use crate::ffmpeg;
 
-use super::common::{cleanup_attempt, create_attempt_directory, ffmpeg_missing, join_logs, network_failure, take_output, tool_locations, truncate_log};
+use super::common::{
+    cleanup_attempt, create_attempt_directory, ffmpeg_missing, join_logs, network_failure,
+    take_output, tool_locations, truncate_log,
+};
 use super::source::{sanitize_file_name, Source};
 use super::{JobError, Wanted};
 
@@ -52,7 +55,12 @@ impl Source for SpotDlSource {
         resolve_runner(&AtomicBool::new(false)).is_ok()
     }
 
-    fn fetch(&self, wanted: &Wanted, dest_dir: &Path, cancel: &AtomicBool) -> Result<PathBuf, JobError> {
+    fn fetch(
+        &self,
+        wanted: &Wanted,
+        dest_dir: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<PathBuf, JobError> {
         if cancel.load(Ordering::Relaxed) {
             return Err(JobError::Cancelled);
         }
@@ -62,7 +70,9 @@ impl Source for SpotDlSource {
         let file_name = requested_file_name(wanted);
 
         let result = match run_download(runner, &query, &attempt_dir, cancel) {
-            Ok(Bounded::Finished { status, .. }) if status.success() => take_output(&attempt_dir, &file_name, TOOL),
+            Ok(Bounded::Finished { status, .. }) if status.success() => {
+                take_output(&attempt_dir, &file_name, TOOL)
+            }
             Ok(Bounded::Finished { stdout, stderr, .. }) => Err(classify_failure(&stdout, &stderr)),
             Ok(Bounded::TimedOut { .. }) => Err(JobError::Timeout),
             Ok(Bounded::Cancelled { .. }) => Err(JobError::Cancelled),
@@ -77,11 +87,27 @@ impl Source for SpotDlSource {
 
 pub(super) fn resolve_runner(cancel: &AtomicBool) -> Result<Runner, JobError> {
     // PATH d'abord, puis les installations hors PATH (Anaconda, uv…), puis Python.
-    let mut candidates = vec![Runner { executable: "spotdl".into(), module: false }];
-    candidates.extend(tool_locations("spotdl").into_iter().map(|executable| Runner { executable, module: false }));
+    let mut candidates = vec![Runner {
+        executable: "spotdl".into(),
+        module: false,
+    }];
+    candidates.extend(
+        tool_locations("spotdl")
+            .into_iter()
+            .map(|executable| Runner {
+                executable,
+                module: false,
+            }),
+    );
     #[cfg(windows)]
-    candidates.push(Runner { executable: "py".into(), module: true });
-    candidates.push(Runner { executable: "python".into(), module: true });
+    candidates.push(Runner {
+        executable: "py".into(),
+        module: true,
+    });
+    candidates.push(Runner {
+        executable: "python".into(),
+        module: true,
+    });
 
     let mut last_error = None;
     for runner in candidates {
@@ -92,15 +118,19 @@ pub(super) fn resolve_runner(cancel: &AtomicBool) -> Result<Runner, JobError> {
         command.arg("--version");
         match run_command(&mut command, PROBE_TIMEOUT, cancel) {
             Ok(Bounded::Finished { status, .. }) if status.success() => return Ok(runner),
-            Ok(Bounded::Finished { stdout, stderr, .. }) => last_error = Some(join_logs(&stdout, &stderr, TOOL)),
+            Ok(Bounded::Finished { stdout, stderr, .. }) => {
+                last_error = Some(join_logs(&stdout, &stderr, TOOL))
+            }
             Ok(Bounded::TimedOut { .. }) => return Err(JobError::Timeout),
             Ok(Bounded::Cancelled { .. }) => return Err(JobError::Cancelled),
             Err(JobError::ToolMissing(_)) => {}
             Err(error) => last_error = Some(error.to_string()),
         }
     }
-    let detail = last_error
-        .unwrap_or_else(|| "spotDL est introuvable. Installez-le séparément avec Python ou ajoutez spotdl au PATH.".to_owned());
+    let detail = last_error.unwrap_or_else(|| {
+        "spotDL est introuvable. Installez-le séparément avec Python ou ajoutez spotdl au PATH."
+            .to_owned()
+    });
     Err(JobError::ToolMissing(truncate_log(&detail)))
 }
 
@@ -108,17 +138,29 @@ pub(super) fn make_query(wanted: &Wanted) -> Result<String, JobError> {
     let title = wanted.title.trim();
     let artist = wanted.artist.trim();
     if title.is_empty() {
-        return Err(JobError::Failed("Le titre du morceau est vide ; recherche annulée.".to_owned()));
+        return Err(JobError::Failed(
+            "Le titre du morceau est vide ; recherche annulée.".to_owned(),
+        ));
     }
-    let query = if artist.is_empty() { title.to_owned() } else { format!("{artist} - {title}") };
+    let query = if artist.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{artist} - {title}")
+    };
     // Jamais de « - » en tête : spotDL refuse « -- », et une recherche « -x » serait lue
     // comme une option.
-    let query = query.trim_start_matches(|c: char| c == '-' || c.is_whitespace()).to_owned();
+    let query = query
+        .trim_start_matches(|c: char| c == '-' || c.is_whitespace())
+        .to_owned();
     if query.is_empty() {
-        return Err(JobError::Failed("Le titre du morceau est vide ; recherche annulée.".to_owned()));
+        return Err(JobError::Failed(
+            "Le titre du morceau est vide ; recherche annulée.".to_owned(),
+        ));
     }
     if query.len() > 1_024 {
-        return Err(JobError::Failed("La recherche dépasse la taille autorisée.".to_owned()));
+        return Err(JobError::Failed(
+            "La recherche dépasse la taille autorisée.".to_owned(),
+        ));
     }
     Ok(query)
 }
@@ -136,7 +178,12 @@ pub(super) fn requested_file_name(wanted: &Wanted) -> String {
     sanitize_file_name(&raw, "mp3")
 }
 
-fn run_download(runner: Runner, query: &str, attempt_dir: &Path, cancel: &AtomicBool) -> Result<Bounded, JobError> {
+fn run_download(
+    runner: Runner,
+    query: &str,
+    attempt_dir: &Path,
+    cancel: &AtomicBool,
+) -> Result<Bounded, JobError> {
     let mut command = runner.command();
     command
         // La recherche suit directement l'opération : placée après les options, spotDL la
@@ -169,11 +216,18 @@ fn run_download(runner: Runner, query: &str, attempt_dir: &Path, cancel: &Atomic
     run_command(&mut command, COMMAND_TIMEOUT, cancel)
 }
 
-fn run_command(command: &mut Command, timeout: Duration, cancel: &AtomicBool) -> Result<Bounded, JobError> {
+fn run_command(
+    command: &mut Command,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<Bounded, JobError> {
     ffmpeg::quiet(command);
     bounded::run(command, timeout, cancel).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
-            JobError::ToolMissing("spotDL est introuvable. Installez-le séparément puis redémarrez Music Player.".to_owned())
+            JobError::ToolMissing(
+                "spotDL est introuvable. Installez-le séparément puis redémarrez Music Player."
+                    .to_owned(),
+            )
         } else {
             JobError::Failed(format!("Impossible de lancer spotDL : {error}"))
         }
@@ -184,9 +238,16 @@ fn classify_failure(stdout: &str, stderr: &str) -> JobError {
     let detail = join_logs(stdout, stderr, TOOL);
     let lower = detail.to_lowercase();
     if ffmpeg_missing(&lower) {
-        return JobError::ToolMissing("FFmpeg est introuvable : lancez « spotdl --download-ffmpeg » puis réessayez.".to_owned());
+        return JobError::ToolMissing(
+            "FFmpeg est introuvable : lancez « spotdl --download-ffmpeg » puis réessayez."
+                .to_owned(),
+        );
     }
-    if lower.contains("no results") || lower.contains("no song") || lower.contains("no match") || lower.contains("not found") {
+    if lower.contains("no results")
+        || lower.contains("no song")
+        || lower.contains("no match")
+        || lower.contains("not found")
+    {
         return JobError::NotFound;
     }
     if network_failure(&lower) {
@@ -204,14 +265,27 @@ mod tests {
     use crate::fetch::{JobError, Wanted};
 
     fn wanted(title: &str, artist: &str) -> Wanted {
-        Wanted { title: title.to_owned(), artist: artist.to_owned(), album: String::new(), duration_secs: Some(180.0), playlist_id: None, url: None }
+        Wanted {
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+            album: String::new(),
+            duration_secs: Some(180.0),
+            playlist_id: None,
+            url: None,
+        }
     }
 
     #[test]
     fn garde_la_recherche_dans_un_argument_unique() {
-        assert_eq!(make_query(&wanted("Titre --help", "Artiste")).expect("recherche"), "Artiste - Titre --help");
+        assert_eq!(
+            make_query(&wanted("Titre --help", "Artiste")).expect("recherche"),
+            "Artiste - Titre --help"
+        );
         // spotDL refuse « -- » : une recherche ne commence jamais par « - ».
-        assert_eq!(make_query(&wanted("--help", "")).expect("recherche"), "help");
+        assert_eq!(
+            make_query(&wanted("--help", "")).expect("recherche"),
+            "help"
+        );
         assert!(make_query(&wanted("--", " ")).is_err());
     }
 
@@ -228,7 +302,11 @@ mod tests {
     #[test]
     fn une_annulation_preexistante_est_detectee_avant_le_lancement() {
         let cancel = AtomicBool::new(true);
-        let result = SpotDlSource.fetch(&wanted("Titre", "Artiste"), std::path::Path::new("."), &cancel);
+        let result = SpotDlSource.fetch(
+            &wanted("Titre", "Artiste"),
+            std::path::Path::new("."),
+            &cancel,
+        );
         assert!(matches!(result, Err(JobError::Cancelled)));
     }
 
@@ -240,9 +318,21 @@ mod tests {
 
     #[test]
     fn classe_les_echecs() {
-        assert!(matches!(classify_failure("", "FileNotFoundError: ffmpeg not found"), JobError::ToolMissing(_)));
-        assert!(matches!(classify_failure("No results found for song", ""), JobError::NotFound));
-        assert!(matches!(classify_failure("", "HTTP Error 429: Too Many Requests"), JobError::Network(_)));
-        assert!(matches!(classify_failure("", "Traceback: KeyError"), JobError::Failed(_)));
+        assert!(matches!(
+            classify_failure("", "FileNotFoundError: ffmpeg not found"),
+            JobError::ToolMissing(_)
+        ));
+        assert!(matches!(
+            classify_failure("No results found for song", ""),
+            JobError::NotFound
+        ));
+        assert!(matches!(
+            classify_failure("", "HTTP Error 429: Too Many Requests"),
+            JobError::Network(_)
+        ));
+        assert!(matches!(
+            classify_failure("", "Traceback: KeyError"),
+            JobError::Failed(_)
+        ));
     }
 }

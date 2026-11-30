@@ -85,7 +85,17 @@ pub struct Progress {
 
 impl Progress {
     pub fn new(id: &str, stage: &'static str, done: u64, total: u64) -> Self {
-        Self { id: id.to_string(), stage, done, total, message: None, part: None, parts: None, tracks_done: None, tracks_total: None }
+        Self {
+            id: id.to_string(),
+            stage,
+            done,
+            total,
+            message: None,
+            part: None,
+            parts: None,
+            tracks_done: None,
+            tracks_total: None,
+        }
     }
 }
 
@@ -115,19 +125,32 @@ pub fn prepare(app: &AppHandle, item: &Item, from: &str) -> Result<(PathBuf, Off
         }
         Item::Copy(spec) => {
             let (token, ids) = spec.split_once('|').ok_or("Copie invalide.")?;
-            let ids: Vec<String> = ids.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
+            let ids: Vec<String> = ids
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
             let count = sharing::export_tracks(&state, &path, token, &ids)?;
             ("copie", token.to_string(), count)
         }
         Item::Backup(json) => {
-            serde_json::from_str::<serde_json::Value>(json).map_err(|_| "Sauvegarde invalide.".to_string())?;
+            serde_json::from_str::<serde_json::Value>(json)
+                .map_err(|_| "Sauvegarde invalide.".to_string())?;
             std::fs::write(&path, json).map_err(|e| e.to_string())?;
-            let from = if from.trim().is_empty() { "cet appareil" } else { from.trim() };
+            let from = if from.trim().is_empty() {
+                "cet appareil"
+            } else {
+                from.trim()
+            };
             ("sauvegarde", format!("Sauvegarde de {from}"), 0)
         }
     };
     let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
-    let from = if from.trim().is_empty() { "Music Player" } else { from.trim() };
+    let from = if from.trim().is_empty() {
+        "Music Player"
+    } else {
+        from.trim()
+    };
     Ok((
         path,
         Offer {
@@ -152,13 +175,24 @@ pub fn import_received(app: &AppHandle, path: &Path) -> Result<ImportResult, Str
 
 /// Comme `import_received` ; `into` : playlist à compléter (partie suivante d'un envoi par
 /// cycles), `announce` : prévenir l'interface (« share-received ») — seulement à la fin.
-pub fn import_received_into(app: &AppHandle, path: &Path, into: Option<&str>, announce: bool) -> Result<ImportResult, String> {
+pub fn import_received_into(
+    app: &AppHandle,
+    path: &Path,
+    into: Option<&str>,
+    announce: bool,
+) -> Result<ImportResult, String> {
     import_received_part(app, path, into, announce, &[])
 }
 
 /// Partie d'un envoi par cycles : `fresh` = morceaux importés par les parties précédentes
 /// (voir `sharing::import_bundle_part`).
-pub fn import_received_part(app: &AppHandle, path: &Path, into: Option<&str>, announce: bool, fresh: &[String]) -> Result<ImportResult, String> {
+pub fn import_received_part(
+    app: &AppHandle,
+    path: &Path,
+    into: Option<&str>,
+    announce: bool,
+    fresh: &[String],
+) -> Result<ImportResult, String> {
     let state = app.state::<AppState>();
     if is_backup(path) {
         let content = std::fs::read_to_string(path).map_err(|e| e.to_string());
@@ -188,7 +222,10 @@ pub fn import_received_part(app: &AppHandle, path: &Path, into: Option<&str>, an
 /// Sauvegarde (JSON) plutôt qu'archive de partage (zip, « PK » en tête).
 fn is_backup(path: &Path) -> bool {
     let mut head = [0u8; 1];
-    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && head[0] == b'{'
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok()
+        && head[0] == b'{'
 }
 
 static CANCEL: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(Default::default);
@@ -272,11 +309,14 @@ pub fn copy_exact(
     while done < size {
         cancelled(cancel)?;
         let want = (size - done).min(CHUNK as u64) as usize;
-        let n = from.read(&mut buffer[..want]).map_err(|e| format!("Transfert interrompu : {e}"))?;
+        let n = from
+            .read(&mut buffer[..want])
+            .map_err(|e| format!("Transfert interrompu : {e}"))?;
         if n == 0 {
             return Err("Transfert interrompu : le correspondant s'est déconnecté.".into());
         }
-        to.write_all(&buffer[..n]).map_err(|e| format!("Transfert interrompu : {e}"))?;
+        to.write_all(&buffer[..n])
+            .map_err(|e| format!("Transfert interrompu : {e}"))?;
         done += n as u64;
         progress(done);
     }

@@ -250,7 +250,11 @@ impl Queue {
     /// Renvoie `true` si la file était vide (l'appelant doit alors lancer la lecture).
     pub fn play_next(&mut self, ids: &[String]) -> bool {
         let current = self.current().cloned();
-        let ids: Vec<String> = ids.iter().filter(|id| Some(*id) != current.as_ref()).cloned().collect();
+        let ids: Vec<String> = ids
+            .iter()
+            .filter(|id| Some(*id) != current.as_ref())
+            .cloned()
+            .collect();
         if ids.is_empty() {
             return false;
         }
@@ -279,7 +283,11 @@ impl Queue {
     /// présente plus loin dans la file y est déplacée). Renvoie `true` si la file était vide.
     pub fn enqueue(&mut self, ids: &[String]) -> bool {
         let current = self.current().cloned();
-        let ids: Vec<String> = ids.iter().filter(|id| Some(*id) != current.as_ref()).cloned().collect();
+        let ids: Vec<String> = ids
+            .iter()
+            .filter(|id| Some(*id) != current.as_ref())
+            .cloned()
+            .collect();
         if ids.is_empty() {
             return false;
         }
@@ -302,8 +310,10 @@ impl Queue {
     /// Retire ces pistes de la file (sauf la piste en cours) en gardant la position.
     fn remove_ids(&mut self, ids: &[String]) {
         let current = self.current().cloned();
-        self.playback.retain(|x| !ids.contains(x) || Some(x) == current.as_ref());
-        self.original.retain(|x| !ids.contains(x) || Some(x) == current.as_ref());
+        self.playback
+            .retain(|x| !ids.contains(x) || Some(x) == current.as_ref());
+        self.original
+            .retain(|x| !ids.contains(x) || Some(x) == current.as_ref());
         self.position = current.and_then(|c| self.playback.iter().position(|x| *x == c));
     }
 

@@ -18,13 +18,30 @@ use crate::library::{self, Track};
 pub const STAGING_DIR: &str = ".telechargements";
 
 /// Télécharge un morceau, vérifie son identité, puis le range dans le dossier de la bibliothèque.
-pub fn download_and_import(source: &dyn Source, wanted: &Wanted, library_root: &Path, cancel: &AtomicBool) -> Result<Track, JobError> {
-    download_and_import_into(source, wanted, library_root, &library_root.join(STAGING_DIR), cancel)
+pub fn download_and_import(
+    source: &dyn Source,
+    wanted: &Wanted,
+    library_root: &Path,
+    cancel: &AtomicBool,
+) -> Result<Track, JobError> {
+    download_and_import_into(
+        source,
+        wanted,
+        library_root,
+        &library_root.join(STAGING_DIR),
+        cancel,
+    )
 }
 
 /// Comme `download_and_import`, avec un dossier de travail à part : sur téléphone, il est dans les
 /// données privées de l'appli (yt-dlp y écrit des fichiers « .part » que le dossier Musique refuse).
-pub fn download_and_import_into(source: &dyn Source, wanted: &Wanted, library_root: &Path, staging: &Path, cancel: &AtomicBool) -> Result<Track, JobError> {
+pub fn download_and_import_into(
+    source: &dyn Source,
+    wanted: &Wanted,
+    library_root: &Path,
+    staging: &Path,
+    cancel: &AtomicBool,
+) -> Result<Track, JobError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(JobError::Cancelled);
     }
@@ -39,12 +56,17 @@ pub fn download_and_import_into(source: &dyn Source, wanted: &Wanted, library_ro
 /// tâche (32 caractères hexadécimaux) directement dans `staging`. Jamais la bibliothèque, même
 /// si un adaptateur renvoyait un chemin inattendu.
 fn remove_attempt_dir(downloaded: &Path, staging: &Path) {
-    let Some(attempt_dir) = downloaded.parent() else { return };
+    let Some(attempt_dir) = downloaded.parent() else {
+        return;
+    };
     let is_task_dir = attempt_dir
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit()));
-    let in_staging = match (attempt_dir.parent().map(fs::canonicalize), fs::canonicalize(staging)) {
+    let in_staging = match (
+        attempt_dir.parent().map(fs::canonicalize),
+        fs::canonicalize(staging),
+    ) {
         (Some(Ok(parent)), Ok(staging)) => parent == staging,
         _ => false,
     };
@@ -53,30 +75,65 @@ fn remove_attempt_dir(downloaded: &Path, staging: &Path) {
     }
 }
 
-fn import_downloaded_file(downloaded: &Path, wanted: &Wanted, library_root: &Path, source_name: &str) -> Result<Track, JobError> {
-    let candidate = library::read_track(downloaded)
-        .ok_or_else(|| JobError::Failed("Le fichier téléchargé n'est pas un format audio pris en charge.".to_owned()))?;
+fn import_downloaded_file(
+    downloaded: &Path,
+    wanted: &Wanted,
+    library_root: &Path,
+    source_name: &str,
+) -> Result<Track, JobError> {
+    let candidate = library::read_track(downloaded).ok_or_else(|| {
+        JobError::Failed(
+            "Le fichier téléchargé n'est pas un format audio pris en charge.".to_owned(),
+        )
+    })?;
 
     // Lien direct : rien à comparer, le fichier garde ses étiquettes (le titre de la vidéo est
     // nettoyé à la lecture de la bibliothèque) et prend leur nom.
     if wanted.url.is_some() {
         let mut named = candidate.clone();
         library::tidy_video_title(&mut named);
-        let from_tags = Wanted { title: named.title.clone(), artist: named.artist.clone(), ..wanted.clone() };
+        let from_tags = Wanted {
+            title: named.title.clone(),
+            artist: named.artist.clone(),
+            ..wanted.clone()
+        };
         let unknown = named.artist == library::UNKNOWN_ARTIST;
-        let file_name = same_extension(requested_file_name(&Wanted { artist: if unknown { String::new() } else { from_tags.artist.clone() }, ..from_tags }), downloaded);
+        let file_name = same_extension(
+            requested_file_name(&Wanted {
+                artist: if unknown {
+                    String::new()
+                } else {
+                    from_tags.artist.clone()
+                },
+                ..from_tags
+            }),
+            downloaded,
+        );
         let destination = available_destination(library_root, &file_name)?;
-        move_file(downloaded, &destination)
-            .map_err(|error| JobError::Failed(format!("Impossible de déplacer le morceau dans la bibliothèque : {error}")))?;
+        move_file(downloaded, &destination).map_err(|error| {
+            JobError::Failed(format!(
+                "Impossible de déplacer le morceau dans la bibliothèque : {error}"
+            ))
+        })?;
         return library::read_track(&destination).ok_or_else(|| {
             let _ = fs::remove_file(&destination);
-            JobError::Failed("Le morceau déplacé ne peut pas être relu par la bibliothèque.".to_owned())
+            JobError::Failed(
+                "Le morceau déplacé ne peut pas être relu par la bibliothèque.".to_owned(),
+            )
         });
     }
 
     let score = score_match(
-        TrackInfo { title: &wanted.title, artist: &wanted.artist, duration_secs: wanted.duration_secs },
-        TrackInfo { title: &candidate.title, artist: &candidate.artist, duration_secs: Some(candidate.duration_secs) },
+        TrackInfo {
+            title: &wanted.title,
+            artist: &wanted.artist,
+            duration_secs: wanted.duration_secs,
+        },
+        TrackInfo {
+            title: &candidate.title,
+            artist: &candidate.artist,
+            duration_secs: Some(candidate.duration_secs),
+        },
     );
     if !score.accepted {
         return Err(JobError::Failed(format!(
@@ -94,9 +151,15 @@ fn import_downloaded_file(downloaded: &Path, wanted: &Wanted, library_root: &Pat
         retag(downloaded, wanted);
     }
 
-    let destination = available_destination(library_root, &same_extension(requested_file_name(wanted), downloaded))?;
-    move_file(downloaded, &destination)
-        .map_err(|error| JobError::Failed(format!("Impossible de déplacer le morceau dans la bibliothèque : {error}")))?;
+    let destination = available_destination(
+        library_root,
+        &same_extension(requested_file_name(wanted), downloaded),
+    )?;
+    move_file(downloaded, &destination).map_err(|error| {
+        JobError::Failed(format!(
+            "Impossible de déplacer le morceau dans la bibliothèque : {error}"
+        ))
+    })?;
 
     library::read_track(&destination).ok_or_else(|| {
         // Évite de laisser un fichier importé mais illisible dans le dossier de la bibliothèque.
@@ -123,9 +186,15 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
 /// Nom demandé (« Artiste - Titre.mp3 ») avec l'extension réelle du fichier téléchargé : sur
 /// téléphone, sans ffmpeg, le son arrive tel que YouTube le sert (.m4a le plus souvent).
 fn same_extension(name: String, downloaded: &Path) -> String {
-    let ext = downloaded.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    let ext = downloaded
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
     match (name.strip_suffix(".mp3"), ext.as_str()) {
-        (Some(stem), "m4a" | "webm" | "opus" | "ogg" | "aac" | "flac" | "wav") => format!("{stem}.{ext}"),
+        (Some(stem), "m4a" | "webm" | "opus" | "ogg" | "aac" | "flac" | "wav") => {
+            format!("{stem}.{ext}")
+        }
         _ => name,
     }
 }
@@ -136,12 +205,16 @@ pub(super) fn retag(path: &Path, wanted: &Wanted) {
     use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::tag::{Accessor, Tag};
 
-    let Ok(mut tagged) = lofty::read_from_path(path) else { return };
+    let Ok(mut tagged) = lofty::read_from_path(path) else {
+        return;
+    };
     if tagged.primary_tag().is_none() {
         let kind = tagged.primary_tag_type();
         tagged.insert_tag(Tag::new(kind));
     }
-    let Some(tag) = tagged.primary_tag_mut() else { return };
+    let Some(tag) = tagged.primary_tag_mut() else {
+        return;
+    };
     tag.set_title(wanted.title.trim().to_owned());
     if !wanted.artist.trim().is_empty() {
         tag.set_artist(wanted.artist.trim().to_owned());
@@ -154,7 +227,8 @@ pub(super) fn retag(path: &Path, wanted: &Wanted) {
 
 /// Préserve les fichiers déjà présents : « Artiste - Titre (2).mp3 », puis (3), etc.
 fn available_destination(root: &Path, requested_name: &str) -> Result<PathBuf, JobError> {
-    let first = safe_output_path(root, requested_name).map_err(|error| JobError::UnsafePath(error.to_string()))?;
+    let first = safe_output_path(root, requested_name)
+        .map_err(|error| JobError::UnsafePath(error.to_string()))?;
     if !first.exists() {
         return Ok(first);
     }
@@ -174,7 +248,9 @@ fn available_destination(root: &Path, requested_name: &str) -> Result<PathBuf, J
             return Ok(destination);
         }
     }
-    Err(JobError::Failed("Impossible de trouver un nom de fichier libre après 10 000 essais.".to_owned()))
+    Err(JobError::Failed(
+        "Impossible de trouver un nom de fichier libre après 10 000 essais.".to_owned(),
+    ))
 }
 
 #[cfg(test)]
@@ -182,21 +258,39 @@ mod tests {
 
     #[test]
     fn keeps_the_real_extension_of_the_download() {
-        assert_eq!(same_extension("Damso - Θ.mp3".into(), Path::new("/t/x.m4a")), "Damso - Θ.m4a");
-        assert_eq!(same_extension("Damso - Θ.mp3".into(), Path::new("/t/x.mp3")), "Damso - Θ.mp3");
-        assert_eq!(same_extension("Damso - Θ.mp3".into(), Path::new("/t/x.exe")), "Damso - Θ.mp3");
+        assert_eq!(
+            same_extension("Damso - Θ.mp3".into(), Path::new("/t/x.m4a")),
+            "Damso - Θ.m4a"
+        );
+        assert_eq!(
+            same_extension("Damso - Θ.mp3".into(), Path::new("/t/x.mp3")),
+            "Damso - Θ.mp3"
+        );
+        assert_eq!(
+            same_extension("Damso - Θ.mp3".into(), Path::new("/t/x.exe")),
+            "Damso - Θ.mp3"
+        );
     }
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::AtomicBool;
 
-    use super::{available_destination, download_and_import, remove_attempt_dir, same_extension, STAGING_DIR};
+    use super::{
+        available_destination, download_and_import, remove_attempt_dir, same_extension, STAGING_DIR,
+    };
     use crate::fetch::common::create_attempt_directory;
     use crate::fetch::source::Source;
     use crate::fetch::{JobError, Wanted};
 
     fn wanted() -> Wanted {
-        Wanted { title: "Bruxelles vie".into(), artist: "Damso".into(), album: String::new(), duration_secs: Some(200.0), playlist_id: None, url: None }
+        Wanted {
+            title: "Bruxelles vie".into(),
+            artist: "Damso".into(),
+            album: String::new(),
+            duration_secs: Some(200.0),
+            playlist_id: None,
+            url: None,
+        }
     }
 
     type Answer = Box<dyn Fn(&Path) -> Result<PathBuf, JobError> + Send + Sync>;
@@ -226,7 +320,10 @@ mod tests {
         }));
         let _ = download_and_import(&source, &wanted(), root.path(), &AtomicBool::new(false));
         assert_eq!(*seen.lock().expect("verrou"), root.path().join(STAGING_DIR));
-        assert!(STAGING_DIR.starts_with('.'), "le scan ignore les dossiers commençant par un point");
+        assert!(
+            STAGING_DIR.starts_with('.'),
+            "le scan ignore les dossiers commençant par un point"
+        );
     }
 
     #[test]
@@ -257,8 +354,12 @@ mod tests {
     fn ne_remplace_pas_un_fichier_deja_present() {
         let root = tempfile::tempdir().expect("dossier");
         fs::write(root.path().join("Damso - Bruxelles vie.mp3"), b"ancien").expect("existant");
-        let next = available_destination(root.path(), "Damso - Bruxelles vie.mp3").expect("nom libre");
-        assert_eq!(next.file_name().and_then(|n| n.to_str()), Some("Damso - Bruxelles vie (2).mp3"));
+        let next =
+            available_destination(root.path(), "Damso - Bruxelles vie.mp3").expect("nom libre");
+        assert_eq!(
+            next.file_name().and_then(|n| n.to_str()),
+            Some("Damso - Bruxelles vie (2).mp3")
+        );
     }
 
     /// Vrai téléchargement puis import (réseau, spotDL, yt-dlp, FFmpeg) :
@@ -275,20 +376,43 @@ mod tests {
         };
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Option<f32>>::new()));
         let keep = seen.clone();
-        let sink: crate::fetch::common::ProgressSink = std::sync::Arc::new(move |p| keep.lock().expect("verrou").push(p));
-        let track = crate::fetch::common::with_progress(sink, || download_and_import(source, &wanted, root.path(), &AtomicBool::new(false))).expect("morceau importé");
+        let sink: crate::fetch::common::ProgressSink =
+            std::sync::Arc::new(move |p| keep.lock().expect("verrou").push(p));
+        let track = crate::fetch::common::with_progress(sink, || {
+            download_and_import(source, &wanted, root.path(), &AtomicBool::new(false))
+        })
+        .expect("morceau importé");
         let seen = seen.lock().expect("verrou").clone();
-        println!("{} : {} avancements, dernier {:?}", source.name(), seen.len(), seen.last());
+        println!(
+            "{} : {} avancements, dernier {:?}",
+            source.name(),
+            seen.len(),
+            seen.last()
+        );
         if source.name() == "yt-dlp" {
-            assert!(seen.iter().any(|p| p.is_some_and(|v| v > 0.0 && v < 1.0)), "avancement reçu en cours de téléchargement");
+            assert!(
+                seen.iter().any(|p| p.is_some_and(|v| v > 0.0 && v < 1.0)),
+                "avancement reçu en cours de téléchargement"
+            );
         }
         println!("{} : {track:?}", source.name());
         assert!(Path::new(&track.path).is_file());
-        assert_eq!(track.title, "Never Gonna Give You Up", "titre propre, pas celui de la vidéo");
+        assert_eq!(
+            track.title, "Never Gonna Give You Up",
+            "titre propre, pas celui de la vidéo"
+        );
         assert_eq!(track.artist, "Rick Astley");
-        assert_eq!(Path::new(&track.path).parent(), Some(root.path()), "rangé à la racine de la bibliothèque");
+        assert_eq!(
+            Path::new(&track.path).parent(),
+            Some(root.path()),
+            "rangé à la racine de la bibliothèque"
+        );
         let staging = root.path().join(STAGING_DIR);
-        assert_eq!(fs::read_dir(&staging).map(|d| d.count()).unwrap_or(0), 0, "dossier de tâche effacé");
+        assert_eq!(
+            fs::read_dir(&staging).map(|d| d.count()).unwrap_or(0),
+            0,
+            "dossier de tâche effacé"
+        );
     }
 
     #[test]
@@ -303,4 +427,3 @@ mod tests {
         vrai_telechargement(&crate::fetch::ytdlp::YtDlpSource);
     }
 }
-

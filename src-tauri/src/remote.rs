@@ -38,32 +38,262 @@ pub fn default_relay() -> Option<&'static str> {
 
 /// Mots des codes : courants, sans accents (faciles à dicter et à taper), tous différents.
 const WORDS: [&str; 256] = [
-    "abeille", "acier", "agneau", "aigle", "album", "amande", "ananas", "ancre", "angle", "anneau",
-    "arbre", "argent", "atlas", "aube", "aurore", "avion", "azur", "badge", "bague", "baleine",
-    "balcon", "ballon", "bambou", "banane", "barque", "bateau", "berger", "beurre", "biscuit", "bison",
-    "blason", "bocal", "bonbon", "bougie", "boussole", "branche", "brebis", "brioche", "brume", "bulle",
-    "cabane", "cactus", "cadeau", "caillou", "calme", "camion", "canard", "canyon", "carafe", "carotte",
-    "cascade", "castor", "cerise", "chalet", "chameau", "chapeau", "chaton", "chemin", "cheval", "chouette",
-    "cigale", "citron", "citrouille", "clairon", "clocher", "cobalt", "colombe", "coquille", "corail", "cornet",
-    "coton", "coussin", "crayon", "cristal", "cygne", "dauphin", "delta", "desert", "diamant", "domino",
-    "dragon", "dune", "eclair", "ecorce", "ecureuil", "encre", "etoile", "falaise", "faucon", "feuille",
-    "figue", "flamme", "fleuve", "flute", "fougere", "fraise", "framboise", "frelon", "fromage", "fusee",
-    "galet", "gazelle", "geyser", "girafe", "glacier", "gland", "glycine", "gorille", "granit", "grenade",
-    "grillon", "guitare", "hamac", "hamster", "harpe", "hibou", "hirondelle", "hiver", "horizon", "igloo",
-    "ilot", "iris", "jade", "jaguar", "jardin", "jasmin", "jongleur", "jonquille", "kayak", "koala",
-    "lagune", "lama", "lampe", "lanterne", "lapin", "laurier", "lavande", "lezard", "licorne", "lilas",
-    "limace", "lion", "lotus", "louve", "lune", "lutin", "magnolia", "maison", "mammouth", "mangue",
-    "marbre", "marmotte", "menthe", "meteore", "miel", "mimosa", "miroir", "moineau", "montagne", "mosaique",
-    "mouette", "mouton", "muguet", "myrtille", "nacre", "navire", "nectar", "neige", "noisette", "nuage",
-    "oasis", "ocean", "olive", "ombre", "orage", "orange", "origami", "ours", "palmier", "panda",
-    "papillon", "paradis", "pastel", "perle", "phare", "piano", "pigeon", "pinceau", "pirate", "planete",
-    "plume", "poivre", "pomme", "poney", "prairie", "prune", "puma", "quartz", "radis", "raisin",
-    "rameau", "recif", "renard", "requin", "rivage", "riviere", "robot", "rocher", "rose", "rubis",
-    "ruisseau", "sable", "safran", "salade", "sapin", "saphir", "satin", "saumon", "silex", "sirene",
-    "soleil", "sorbet", "source", "tambour", "tango", "tapis", "tempete", "tigre", "tomate", "tonnerre",
-    "topaze", "tortue", "toucan", "tresor", "trefle", "tulipe", "turquoise", "ukulele", "vague", "vanille",
-    "velours", "vent", "verger", "violon", "vitrail", "volcan", "wagon", "yaourt", "zebre", "zephyr",
-    "zinc", "ecume", "buisson", "pivoine", "abricot", "goeland",
+    "abeille",
+    "acier",
+    "agneau",
+    "aigle",
+    "album",
+    "amande",
+    "ananas",
+    "ancre",
+    "angle",
+    "anneau",
+    "arbre",
+    "argent",
+    "atlas",
+    "aube",
+    "aurore",
+    "avion",
+    "azur",
+    "badge",
+    "bague",
+    "baleine",
+    "balcon",
+    "ballon",
+    "bambou",
+    "banane",
+    "barque",
+    "bateau",
+    "berger",
+    "beurre",
+    "biscuit",
+    "bison",
+    "blason",
+    "bocal",
+    "bonbon",
+    "bougie",
+    "boussole",
+    "branche",
+    "brebis",
+    "brioche",
+    "brume",
+    "bulle",
+    "cabane",
+    "cactus",
+    "cadeau",
+    "caillou",
+    "calme",
+    "camion",
+    "canard",
+    "canyon",
+    "carafe",
+    "carotte",
+    "cascade",
+    "castor",
+    "cerise",
+    "chalet",
+    "chameau",
+    "chapeau",
+    "chaton",
+    "chemin",
+    "cheval",
+    "chouette",
+    "cigale",
+    "citron",
+    "citrouille",
+    "clairon",
+    "clocher",
+    "cobalt",
+    "colombe",
+    "coquille",
+    "corail",
+    "cornet",
+    "coton",
+    "coussin",
+    "crayon",
+    "cristal",
+    "cygne",
+    "dauphin",
+    "delta",
+    "desert",
+    "diamant",
+    "domino",
+    "dragon",
+    "dune",
+    "eclair",
+    "ecorce",
+    "ecureuil",
+    "encre",
+    "etoile",
+    "falaise",
+    "faucon",
+    "feuille",
+    "figue",
+    "flamme",
+    "fleuve",
+    "flute",
+    "fougere",
+    "fraise",
+    "framboise",
+    "frelon",
+    "fromage",
+    "fusee",
+    "galet",
+    "gazelle",
+    "geyser",
+    "girafe",
+    "glacier",
+    "gland",
+    "glycine",
+    "gorille",
+    "granit",
+    "grenade",
+    "grillon",
+    "guitare",
+    "hamac",
+    "hamster",
+    "harpe",
+    "hibou",
+    "hirondelle",
+    "hiver",
+    "horizon",
+    "igloo",
+    "ilot",
+    "iris",
+    "jade",
+    "jaguar",
+    "jardin",
+    "jasmin",
+    "jongleur",
+    "jonquille",
+    "kayak",
+    "koala",
+    "lagune",
+    "lama",
+    "lampe",
+    "lanterne",
+    "lapin",
+    "laurier",
+    "lavande",
+    "lezard",
+    "licorne",
+    "lilas",
+    "limace",
+    "lion",
+    "lotus",
+    "louve",
+    "lune",
+    "lutin",
+    "magnolia",
+    "maison",
+    "mammouth",
+    "mangue",
+    "marbre",
+    "marmotte",
+    "menthe",
+    "meteore",
+    "miel",
+    "mimosa",
+    "miroir",
+    "moineau",
+    "montagne",
+    "mosaique",
+    "mouette",
+    "mouton",
+    "muguet",
+    "myrtille",
+    "nacre",
+    "navire",
+    "nectar",
+    "neige",
+    "noisette",
+    "nuage",
+    "oasis",
+    "ocean",
+    "olive",
+    "ombre",
+    "orage",
+    "orange",
+    "origami",
+    "ours",
+    "palmier",
+    "panda",
+    "papillon",
+    "paradis",
+    "pastel",
+    "perle",
+    "phare",
+    "piano",
+    "pigeon",
+    "pinceau",
+    "pirate",
+    "planete",
+    "plume",
+    "poivre",
+    "pomme",
+    "poney",
+    "prairie",
+    "prune",
+    "puma",
+    "quartz",
+    "radis",
+    "raisin",
+    "rameau",
+    "recif",
+    "renard",
+    "requin",
+    "rivage",
+    "riviere",
+    "robot",
+    "rocher",
+    "rose",
+    "rubis",
+    "ruisseau",
+    "sable",
+    "safran",
+    "salade",
+    "sapin",
+    "saphir",
+    "satin",
+    "saumon",
+    "silex",
+    "sirene",
+    "soleil",
+    "sorbet",
+    "source",
+    "tambour",
+    "tango",
+    "tapis",
+    "tempete",
+    "tigre",
+    "tomate",
+    "tonnerre",
+    "topaze",
+    "tortue",
+    "toucan",
+    "tresor",
+    "trefle",
+    "tulipe",
+    "turquoise",
+    "ukulele",
+    "vague",
+    "vanille",
+    "velours",
+    "vent",
+    "verger",
+    "violon",
+    "vitrail",
+    "volcan",
+    "wagon",
+    "yaourt",
+    "zebre",
+    "zephyr",
+    "zinc",
+    "ecume",
+    "buisson",
+    "pivoine",
+    "abricot",
+    "goeland",
 ];
 
 const IDENTITY: &[u8] = b"music-player/partage/v1";
@@ -89,7 +319,11 @@ const ACK: u8 = 6;
 /// abandonnait en attendant la confirmation (connexion lente en face).
 /// (Plus petits en test, pour mesurer l'effet sans tampons de plusieurs Mo.)
 const ACK_EVERY: u64 = if cfg!(test) { 256 * 1024 } else { 1024 * 1024 };
-const WINDOW: u64 = if cfg!(test) { 1024 * 1024 } else { 4 * 1024 * 1024 };
+const WINDOW: u64 = if cfg!(test) {
+    1024 * 1024
+} else {
+    4 * 1024 * 1024
+};
 /// Délai sans aucune nouvelle du correspondant avant d'abandonner l'essai.
 const SILENCE: Duration = Duration::from_secs(120);
 
@@ -112,7 +346,11 @@ pub fn new_code() -> Code {
     let mut rng = rand::thread_rng();
     Code {
         room: rng.gen_range(1000..10_000).to_string(),
-        words: format!("{}-{}", WORDS[rng.gen_range(0..WORDS.len())], WORDS[rng.gen_range(0..WORDS.len())]),
+        words: format!(
+            "{}-{}",
+            WORDS[rng.gen_range(0..WORDS.len())],
+            WORDS[rng.gen_range(0..WORDS.len())]
+        ),
     }
 }
 
@@ -130,7 +368,10 @@ pub fn parse_code(input: &str) -> Result<Code, String> {
     if !WORDS.contains(a) || !WORDS.contains(b) {
         return Err(bad());
     }
-    Ok(Code { room: room.to_string(), words: format!("{a}-{b}") })
+    Ok(Code {
+        room: room.to_string(),
+        words: format!("{a}-{b}"),
+    })
 }
 
 fn room_url(relay: &str, room: &str, role: &str) -> Result<String, String> {
@@ -154,7 +395,9 @@ fn connect(relay: &str, room: &str, role: &str) -> Result<Socket, String> {
     std::thread::spawn(move || {
         let _ = done.send(tungstenite::connect(url.as_str()));
     });
-    let connected = answer.recv_timeout(CONNECT_TIMEOUT).map_err(|_| "Relais de partage injoignable : pas de réponse.".to_string())?;
+    let connected = answer
+        .recv_timeout(CONNECT_TIMEOUT)
+        .map_err(|_| "Relais de partage injoignable : pas de réponse.".to_string())?;
     match connected {
         Ok((ws, _)) => {
             // Liaison non bloquante, interrogée en boucle : l'attente reste interruptible
@@ -170,7 +413,9 @@ fn connect(relay: &str, room: &str, role: &str) -> Result<Socket, String> {
             }
             Ok(ws)
         }
-        Err(tungstenite::Error::Http(response)) if response.status().as_u16() == 409 => Err(TAKEN.into()),
+        Err(tungstenite::Error::Http(response)) if response.status().as_u16() == 409 => {
+            Err(TAKEN.into())
+        }
         Err(e) => Err(format!("Relais de partage injoignable : {e}")),
     }
 }
@@ -185,7 +430,11 @@ fn next(ws: &mut Socket, cancel: &AtomicBool, deadline: Instant) -> Result<Messa
 }
 
 /// Comme `next`, mais `None` si rien n'est arrivé à temps.
-fn next_until(ws: &mut Socket, cancel: &AtomicBool, deadline: Instant) -> Result<Option<Message>, String> {
+fn next_until(
+    ws: &mut Socket,
+    cancel: &AtomicBool,
+    deadline: Instant,
+) -> Result<Option<Message>, String> {
     loop {
         transfer::cancelled(cancel)?;
         if Instant::now() > deadline {
@@ -258,8 +507,16 @@ fn nonce(counter: u64) -> [u8; 12] {
     n
 }
 
-fn handshake<'a>(mut ws: Socket, words: &str, sender: bool, cancel: &'a AtomicBool) -> Result<Channel<'a>, String> {
-    let (state, outbound) = Spake2::<Ed25519Group>::start_symmetric(&Password::new(words.as_bytes()), &Identity::new(IDENTITY));
+fn handshake<'a>(
+    mut ws: Socket,
+    words: &str,
+    sender: bool,
+    cancel: &'a AtomicBool,
+) -> Result<Channel<'a>, String> {
+    let (state, outbound) = Spake2::<Ed25519Group>::start_symmetric(
+        &Password::new(words.as_bytes()),
+        &Identity::new(IDENTITY),
+    );
     send(&mut ws, Message::binary(outbound), cancel)?;
     let deadline = Instant::now() + Duration::from_secs(60);
     let inbound = loop {
@@ -272,9 +529,15 @@ fn handshake<'a>(mut ws: Socket, words: &str, sender: bool, cancel: &'a AtomicBo
     let key = state.finish(&inbound).map_err(|_| WRONG_CODE.to_string())?;
     let hkdf = Hkdf::<Sha256>::new(None, &key);
     let (mut forward, mut backward) = ([0u8; 32], [0u8; 32]);
-    hkdf.expand(b"envoi vers reception", &mut forward).map_err(|e| e.to_string())?;
-    hkdf.expand(b"reception vers envoi", &mut backward).map_err(|e| e.to_string())?;
-    let (seal, open) = if sender { (forward, backward) } else { (backward, forward) };
+    hkdf.expand(b"envoi vers reception", &mut forward)
+        .map_err(|e| e.to_string())?;
+    hkdf.expand(b"reception vers envoi", &mut backward)
+        .map_err(|e| e.to_string())?;
+    let (seal, open) = if sender {
+        (forward, backward)
+    } else {
+        (backward, forward)
+    };
     Ok(Channel {
         ws,
         seal: ChaCha20Poly1305::new_from_slice(&seal).map_err(|e| e.to_string())?,
@@ -299,14 +562,17 @@ impl Channel<'_> {
     }
 
     fn recv(&mut self, wait: Duration) -> Result<(u8, Vec<u8>), String> {
-        self.try_recv(wait)?.ok_or_else(|| "Le correspondant ne répond pas.".into())
+        self.try_recv(wait)?
+            .ok_or_else(|| "Le correspondant ne répond pas.".into())
     }
 
     /// Message suivant, ou `None` si rien n'est arrivé avant `wait`.
     fn try_recv(&mut self, wait: Duration) -> Result<Option<(u8, Vec<u8>)>, String> {
         let deadline = Instant::now() + wait;
         loop {
-            let Some(message) = next_until(&mut self.ws, self.cancel, deadline)? else { return Ok(None) };
+            let Some(message) = next_until(&mut self.ws, self.cancel, deadline)? else {
+                return Ok(None);
+            };
             if let Message::Binary(bytes) = message {
                 let plain = self
                     .open
@@ -364,7 +630,12 @@ pub fn rejoin_send(relay: &str, code: &Code, cancel: &AtomicBool) -> Result<Pend
     for attempt in 0..15u32 {
         transfer::cancelled(cancel)?;
         match connect(relay, &code.room, "envoi") {
-            Ok(ws) => return Ok(PendingSend { ws, code: code.clone() }),
+            Ok(ws) => {
+                return Ok(PendingSend {
+                    ws,
+                    code: code.clone(),
+                })
+            }
             Err(e) => last = e,
         }
         transfer::pause(Duration::from_secs(if attempt < 5 { 2 } else { 6 }), cancel)?;
@@ -374,7 +645,8 @@ pub fn rejoin_send(relay: &str, code: &Code, cancel: &AtomicBool) -> Result<Pend
 
 /// Erreur définitive (refus, annulation, mauvais code) ou coupure qu'on peut reprendre.
 fn classify(e: String) -> Failure {
-    if e == WRONG_CODE || e.contains("annulé") || e.contains("refusé") || e.contains("volumineuse") {
+    if e == WRONG_CODE || e.contains("annulé") || e.contains("refusé") || e.contains("volumineuse")
+    {
         Failure::Final(e)
     } else {
         Failure::Retry(e)
@@ -389,7 +661,11 @@ fn ack_value(body: &[u8]) -> Option<u64> {
 fn accepted_from(body: &[u8]) -> Option<u64> {
     let text = std::str::from_utf8(body).ok()?;
     let rest = text.strip_prefix("oui")?;
-    Some(rest.strip_prefix(':').and_then(|n| n.parse().ok()).unwrap_or(0))
+    Some(
+        rest.strip_prefix(':')
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0),
+    )
 }
 
 impl PendingSend {
@@ -425,7 +701,8 @@ impl PendingSend {
                 })?;
                 paired = true;
                 let mut channel = handshake(ws, &code.words, true, cancel).map_err(classify)?;
-                let offer_json = serde_json::to_vec(offer).map_err(|e| Failure::Final(e.to_string()))?;
+                let offer_json =
+                    serde_json::to_vec(offer).map_err(|e| Failure::Final(e.to_string()))?;
                 channel.send(OFFER, &offer_json).map_err(classify)?;
                 let (kind, body) = channel.recv(Duration::from_secs(120)).map_err(classify)?;
                 let from = match (kind, accepted_from(&body)) {
@@ -433,13 +710,16 @@ impl PendingSend {
                     _ => return Err(Failure::Final("Le destinataire a refusé.".into())),
                 };
                 let mut file = File::open(path).map_err(|e| Failure::Final(e.to_string()))?;
-                std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from)).map_err(|e| Failure::Final(e.to_string()))?;
+                std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from))
+                    .map_err(|e| Failure::Final(e.to_string()))?;
                 // Destinataire récent : il accuse réception tout de suite (position de départ).
                 // Sinon (0.5.7), l'envoi part sans régulation, comme avant.
                 let mut acked = from;
                 let mut acks = false;
                 if offer.acks {
-                    if let Some((ACK, body)) = channel.try_recv(Duration::from_secs(5)).map_err(classify)? {
+                    if let Some((ACK, body)) =
+                        channel.try_recv(Duration::from_secs(5)).map_err(classify)?
+                    {
                         acks = true;
                         acked = ack_value(&body).unwrap_or(from);
                     }
@@ -453,12 +733,16 @@ impl PendingSend {
                     while acks && sent - acked >= WINDOW {
                         let (kind, body) = channel.recv(SILENCE).map_err(classify)?;
                         if kind != ACK {
-                            return Err(Failure::Retry("Échange inattendu avec le destinataire.".into()));
+                            return Err(Failure::Retry(
+                                "Échange inattendu avec le destinataire.".into(),
+                            ));
                         }
                         acked = ack_value(&body).unwrap_or(acked).max(acked);
                         progress("envoi", acked, offer.size);
                     }
-                    let n = file.read(&mut buffer).map_err(|e| Failure::Final(e.to_string()))?;
+                    let n = file
+                        .read(&mut buffer)
+                        .map_err(|e| Failure::Final(e.to_string()))?;
                     if n == 0 {
                         break;
                     }
@@ -542,7 +826,16 @@ pub fn receive_part(
                     Failure::Retry(e)
                 }
             })?;
-            wait_ready(&mut ws, cancel, if next_part { WAIT_NEXT_PART } else { WAIT_SENDER }).map_err(|e| {
+            wait_ready(
+                &mut ws,
+                cancel,
+                if next_part {
+                    WAIT_NEXT_PART
+                } else {
+                    WAIT_SENDER
+                },
+            )
+            .map_err(|e| {
                 if known.is_none() && e.contains("répond") {
                     Failure::Final("Personne n'envoie avec ce code pour l'instant.".into())
                 } else {
@@ -552,30 +845,50 @@ pub fn receive_part(
             let mut channel = handshake(ws, &code.words, false, cancel).map_err(classify)?;
             let (kind, body) = channel.recv(Duration::from_secs(60)).map_err(classify)?;
             if kind != OFFER {
-                return Err(Failure::Retry("Échange inattendu avec l'expéditeur.".into()));
+                return Err(Failure::Retry(
+                    "Échange inattendu avec l'expéditeur.".into(),
+                ));
             }
-            let offer: Offer = serde_json::from_slice(&body).map_err(|_| Failure::Final("Offre illisible.".into()))?;
+            let offer: Offer = serde_json::from_slice(&body)
+                .map_err(|_| Failure::Final("Offre illisible.".into()))?;
             if offer.size > MAX_SIZE {
                 let _ = channel.send(ANSWER, b"non");
                 return Err(Failure::Final("Archive trop volumineuse.".into()));
             }
             // Même envoi qu'avant la coupure : on garde ce qui est déjà reçu.
-            let same = known.as_ref().is_some_and(|k| !k.id.is_empty() && k.id == offer.id && k.size == offer.size);
-            let mut received = if same { std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0).min(offer.size) } else { 0 };
+            let same = known
+                .as_ref()
+                .is_some_and(|k| !k.id.is_empty() && k.id == offer.id && k.size == offer.size);
+            let mut received = if same {
+                std::fs::metadata(dest)
+                    .map(|m| m.len())
+                    .unwrap_or(0)
+                    .min(offer.size)
+            } else {
+                0
+            };
             let mut out = if received > 0 {
-                std::fs::OpenOptions::new().write(true).open(dest).and_then(|f| {
-                    f.set_len(received)?;
-                    Ok(f)
-                })
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(dest)
+                    .and_then(|f| {
+                        f.set_len(received)?;
+                        Ok(f)
+                    })
             } else {
                 File::create(dest)
             }
             .map_err(|e| Failure::Final(e.to_string()))?;
-            std::io::Seek::seek(&mut out, std::io::SeekFrom::Start(received)).map_err(|e| Failure::Final(e.to_string()))?;
+            std::io::Seek::seek(&mut out, std::io::SeekFrom::Start(received))
+                .map_err(|e| Failure::Final(e.to_string()))?;
             known = Some(offer.clone());
-            channel.send(ANSWER, format!("oui:{received}").as_bytes()).map_err(classify)?;
+            channel
+                .send(ANSWER, format!("oui:{received}").as_bytes())
+                .map_err(classify)?;
             if offer.acks {
-                channel.send(ACK, &received.to_le_bytes()).map_err(classify)?;
+                channel
+                    .send(ACK, &received.to_le_bytes())
+                    .map_err(classify)?;
             }
             let mut last_ack = received;
             progress("reception", received, offer.size);
@@ -585,17 +898,26 @@ pub fn receive_part(
                     DATA => {
                         received += body.len() as u64;
                         if received > offer.size {
-                            return Err(Failure::Final("L'expéditeur envoie plus que prévu.".into()));
+                            return Err(Failure::Final(
+                                "L'expéditeur envoie plus que prévu.".into(),
+                            ));
                         }
-                        out.write_all(&body).map_err(|e| Failure::Final(e.to_string()))?;
+                        out.write_all(&body)
+                            .map_err(|e| Failure::Final(e.to_string()))?;
                         progress("reception", received, offer.size);
                         if offer.acks && received - last_ack >= ACK_EVERY {
-                            channel.send(ACK, &received.to_le_bytes()).map_err(classify)?;
+                            channel
+                                .send(ACK, &received.to_le_bytes())
+                                .map_err(classify)?;
                             last_ack = received;
                         }
                     }
                     END => break,
-                    _ => return Err(Failure::Retry("Échange inattendu avec l'expéditeur.".into())),
+                    _ => {
+                        return Err(Failure::Retry(
+                            "Échange inattendu avec l'expéditeur.".into(),
+                        ))
+                    }
                 }
             }
             out.flush().map_err(|e| Failure::Final(e.to_string()))?;
@@ -631,7 +953,9 @@ mod tests {
     fn words_are_unique_and_easy_to_type() {
         let set: std::collections::HashSet<_> = WORDS.iter().collect();
         assert_eq!(set.len(), WORDS.len());
-        assert!(WORDS.iter().all(|w| w.chars().all(|c| c.is_ascii_lowercase())));
+        assert!(WORDS
+            .iter()
+            .all(|w| w.chars().all(|c| c.is_ascii_lowercase())));
     }
 
     #[test]
@@ -639,8 +963,17 @@ mod tests {
         let code = new_code();
         assert_eq!(parse_code(&code.text()).unwrap(), code);
         let typed = parse_code("  4821 Soleil — GUITARE ").unwrap();
-        assert_eq!(typed, Code { room: "4821".into(), words: "soleil-guitare".into() });
-        assert_eq!(parse_code("4821-éclair-tempête").unwrap().words, "eclair-tempete");
+        assert_eq!(
+            typed,
+            Code {
+                room: "4821".into(),
+                words: "soleil-guitare".into()
+            }
+        );
+        assert_eq!(
+            parse_code("4821-éclair-tempête").unwrap().words,
+            "eclair-tempete"
+        );
         assert!(parse_code("4821-soleil").is_err());
         assert!(parse_code("48-soleil-guitare").is_err());
         assert!(parse_code("4821-soleil-ordinateur").is_err());
@@ -652,7 +985,10 @@ mod tests {
             room_url("https://relais.example.dev/", "4821", "envoi").unwrap(),
             "wss://relais.example.dev/v1/salle/4821?role=envoi"
         );
-        assert_eq!(room_url("http://127.0.0.1:8787", "1", "reception").unwrap(), "ws://127.0.0.1:8787/v1/salle/1?role=reception");
+        assert_eq!(
+            room_url("http://127.0.0.1:8787", "1", "reception").unwrap(),
+            "ws://127.0.0.1:8787/v1/salle/1?role=reception"
+        );
         assert!(room_url("relais.example.dev", "1", "envoi").is_err());
     }
 
@@ -681,28 +1017,29 @@ mod tests {
                 sockets.iter_mut().for_each(ready);
                 let (mut a, mut b) = (sockets.remove(0), sockets.remove(0));
                 let mut forwarded = 0usize;
-                let mut pump = |from: &mut WebSocket<TcpStream>, to: &mut WebSocket<TcpStream>| -> bool {
-                    match from.read() {
-                        Ok(Message::Close(_)) => false,
-                        Ok(m) => {
-                            forwarded += 1;
-                            if cut.is_some_and(|c| forwarded > c) {
-                                return false;
+                let mut pump =
+                    |from: &mut WebSocket<TcpStream>, to: &mut WebSocket<TcpStream>| -> bool {
+                        match from.read() {
+                            Ok(Message::Close(_)) => false,
+                            Ok(m) => {
+                                forwarded += 1;
+                                if cut.is_some_and(|c| forwarded > c) {
+                                    return false;
+                                }
+                                // Comme le vrai relais : tout est accepté de l'expéditeur et gardé
+                                // en mémoire tant que le destinataire ne l'a pas lu.
+                                if matches!(to.write(m), Err(e) if !would_block(&e)) {
+                                    return false;
+                                }
+                                !matches!(to.flush(), Err(e) if !would_block(&e))
                             }
-                            // Comme le vrai relais : tout est accepté de l'expéditeur et gardé
-                            // en mémoire tant que le destinataire ne l'a pas lu.
-                            if matches!(to.write(m), Err(e) if !would_block(&e)) {
-                                return false;
+                            Err(e) if would_block(&e) => {
+                                std::thread::sleep(Duration::from_millis(1));
+                                !matches!(to.flush(), Err(e) if !would_block(&e))
                             }
-                            !matches!(to.flush(), Err(e) if !would_block(&e))
+                            Err(_) => false,
                         }
-                        Err(e) if would_block(&e) => {
-                            std::thread::sleep(Duration::from_millis(1));
-                            !matches!(to.flush(), Err(e) if !would_block(&e))
-                        }
-                        Err(_) => false,
-                    }
-                };
+                    };
                 while pump(&mut a, &mut b) && pump(&mut b, &mut a) {}
                 cut = None;
             }
@@ -711,7 +1048,17 @@ mod tests {
     }
 
     fn offer(size: u64) -> Offer {
-        Offer { id: "envoi-1".into(), from: "Testeur".into(), kind: "playlist".into(), name: "Essai".into(), tracks: 2, size, acks: true, part: 0, parts: 0 }
+        Offer {
+            id: "envoi-1".into(),
+            from: "Testeur".into(),
+            kind: "playlist".into(),
+            name: "Essai".into(),
+            tracks: 2,
+            size,
+            acks: true,
+            part: 0,
+            parts: 0,
+        }
     }
 
     #[test]
@@ -730,28 +1077,43 @@ mod tests {
             std::thread::spawn(move || {
                 let mut resumed_from = Vec::new();
                 let mut previous = 0;
-                let result = pending.finish(&relay, &source, &offer(size), &AtomicBool::new(false), |stage, done, _| {
-                    // Premier « envoi » après une reprise : position annoncée par le destinataire.
-                    if stage == "envoi" && done > 0 && previous == 0 {
-                        resumed_from.push(done);
-                    }
-                    previous = if stage == "reprise" { 0 } else { done };
-                });
+                let result = pending.finish(
+                    &relay,
+                    &source,
+                    &offer(size),
+                    &AtomicBool::new(false),
+                    |stage, done, _| {
+                        // Premier « envoi » après une reprise : position annoncée par le destinataire.
+                        if stage == "envoi" && done > 0 && previous == 0 {
+                            resumed_from.push(done);
+                        }
+                        previous = if stage == "reprise" { 0 } else { done };
+                    },
+                );
                 (result, resumed_from)
             })
         };
         let dest = dir.path().join("recu.mpshare");
         let mut retries = 0;
-        receive(&relay, &code, &dest, &AtomicBool::new(false), |stage, _, _| {
-            if stage == "reprise" {
-                retries += 1
-            }
-        })
+        receive(
+            &relay,
+            &code,
+            &dest,
+            &AtomicBool::new(false),
+            |stage, _, _| {
+                if stage == "reprise" {
+                    retries += 1
+                }
+            },
+        )
         .unwrap();
         let (result, resumed_from) = sending.join().unwrap();
         result.unwrap();
         assert!(retries >= 1, "la coupure doit provoquer une reprise");
-        assert!(resumed_from.iter().any(|&from| from >= CHUNK as u64), "reprise sans repartir de zéro : {resumed_from:?}");
+        assert!(
+            resumed_from.iter().any(|&from| from >= CHUNK as u64),
+            "reprise sans repartir de zéro : {resumed_from:?}"
+        );
         assert_eq!(std::fs::read(&dest).unwrap(), content);
     }
 
@@ -760,23 +1122,36 @@ mod tests {
         // Envoi par cycles : 3 parties l'une après l'autre, même code, même salle.
         let relay = local_relay(None);
         let dir = tempfile::tempdir().unwrap();
-        let contents: Vec<Vec<u8>> = (0..3u32).map(|p| (0..400_000u32).map(|i| ((i + p * 7) % 233) as u8).collect()).collect();
+        let contents: Vec<Vec<u8>> = (0..3u32)
+            .map(|p| (0..400_000u32).map(|i| ((i + p * 7) % 233) as u8).collect())
+            .collect();
         let pending = open_send(&relay).unwrap();
         let code = pending.code.clone();
         let sending = {
-            let (relay, code, contents, dir) = (relay.clone(), code.clone(), contents.clone(), dir.path().to_path_buf());
+            let (relay, code, contents, dir) = (
+                relay.clone(),
+                code.clone(),
+                contents.clone(),
+                dir.path().to_path_buf(),
+            );
             std::thread::spawn(move || {
                 let cancel = AtomicBool::new(false);
                 let mut first = Some(pending);
                 for (i, content) in contents.iter().enumerate() {
                     let source = dir.join(format!("partie-{i}.mpshare"));
                     std::fs::write(&source, content).unwrap();
-                    let offer = Offer { id: format!("groupe-{i}"), part: i, parts: 3, ..offer(content.len() as u64) };
+                    let offer = Offer {
+                        id: format!("groupe-{i}"),
+                        part: i,
+                        parts: 3,
+                        ..offer(content.len() as u64)
+                    };
                     let link = match first.take() {
                         Some(p) => p,
                         None => rejoin_send(&relay, &code, &cancel).unwrap(),
                     };
-                    link.finish(&relay, &source, &offer, &cancel, |_, _, _| {}).unwrap();
+                    link.finish(&relay, &source, &offer, &cancel, |_, _, _| {})
+                        .unwrap();
                 }
             })
         };
@@ -788,7 +1163,11 @@ mod tests {
         for (k, content) in contents.iter().enumerate().skip(1) {
             let offer = receive_part(&relay, &code, &dest, &cancel, true, |_, _, _| {}).unwrap();
             assert_eq!(offer.part, k);
-            assert_eq!(&std::fs::read(&dest).unwrap(), content, "partie {k} intacte");
+            assert_eq!(
+                &std::fs::read(&dest).unwrap(),
+                content,
+                "partie {k} intacte"
+            );
         }
         sending.join().unwrap();
     }
@@ -810,22 +1189,40 @@ mod tests {
         let sending = {
             let relay = relay.clone();
             let (received, lead) = (received.clone(), lead.clone());
-            let offer = Offer { acks, ..offer(size as u64) };
+            let offer = Offer {
+                acks,
+                ..offer(size as u64)
+            };
             std::thread::spawn(move || {
-                pending.finish(&relay, &source, &offer, &AtomicBool::new(false), |stage, done, _| {
-                    if stage == "envoi" {
-                        lead.fetch_max(done.saturating_sub(received.load(Ordering::SeqCst)), Ordering::SeqCst);
-                    }
-                })
+                pending.finish(
+                    &relay,
+                    &source,
+                    &offer,
+                    &AtomicBool::new(false),
+                    |stage, done, _| {
+                        if stage == "envoi" {
+                            lead.fetch_max(
+                                done.saturating_sub(received.load(Ordering::SeqCst)),
+                                Ordering::SeqCst,
+                            );
+                        }
+                    },
+                )
             })
         };
         let dest = dir.path().join("recu.mpshare");
-        receive(&relay, &code, &dest, &AtomicBool::new(false), |stage, done, _| {
-            if stage == "reception" {
-                received.store(done, Ordering::SeqCst);
-                std::thread::sleep(delay);
-            }
-        })
+        receive(
+            &relay,
+            &code,
+            &dest,
+            &AtomicBool::new(false),
+            |stage, done, _| {
+                if stage == "reception" {
+                    received.store(done, Ordering::SeqCst);
+                    std::thread::sleep(delay);
+                }
+            },
+        )
         .unwrap();
         sending.join().unwrap().unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), content);
@@ -836,7 +1233,10 @@ mod tests {
     fn the_sender_never_runs_far_ahead_of_a_slow_receiver() {
         // 12 Mo, destinataire lent : la barre de l'expéditeur suit la vraie réception.
         let lead = slow_transfer(12 * 1024 * 1024, true, Duration::from_millis(20));
-        assert!(lead <= WINDOW + ACK_EVERY + CHUNK as u64, "avance de {lead} octets");
+        assert!(
+            lead <= WINDOW + ACK_EVERY + CHUNK as u64,
+            "avance de {lead} octets"
+        );
     }
 
     #[test]
@@ -859,11 +1259,26 @@ mod tests {
             let source = source.clone();
             let relay = relay.clone();
             let size = content.len() as u64;
-            std::thread::spawn(move || pending.finish(&relay, &source, &offer(size), &AtomicBool::new(false), |_, _, _| {}))
+            std::thread::spawn(move || {
+                pending.finish(
+                    &relay,
+                    &source,
+                    &offer(size),
+                    &AtomicBool::new(false),
+                    |_, _, _| {},
+                )
+            })
         };
         let dest = dir.path().join("recu.mpshare");
         let mut last = 0;
-        let received = receive(&relay, &code, &dest, &AtomicBool::new(false), |_, done, _| last = done).unwrap();
+        let received = receive(
+            &relay,
+            &code,
+            &dest,
+            &AtomicBool::new(false),
+            |_, done, _| last = done,
+        )
+        .unwrap();
         sending.join().unwrap().unwrap();
         assert_eq!(received, offer(content.len() as u64));
         assert_eq!(last, content.len() as u64);
@@ -882,7 +1297,15 @@ mod tests {
         let pending = open_send(relay).unwrap();
         let code = pending.code.clone();
         let size = content.len() as u64;
-        let sending = std::thread::spawn(move || pending.finish(relay, &source, &offer(size), &AtomicBool::new(false), |_, _, _| {}));
+        let sending = std::thread::spawn(move || {
+            pending.finish(
+                relay,
+                &source,
+                &offer(size),
+                &AtomicBool::new(false),
+                |_, _, _| {},
+            )
+        });
         let dest = dir.path().join("recu.mpshare");
         receive(relay, &code, &dest, &AtomicBool::new(false), |_, _, _| {}).unwrap();
         sending.join().unwrap().unwrap();
@@ -897,16 +1320,29 @@ mod tests {
         std::fs::write(&source, b"contenu").unwrap();
         let pending = open_send(&relay).unwrap();
         let mut code = pending.code.clone();
-        code.words = if code.words == "soleil-guitare" { "lune-piano".into() } else { "soleil-guitare".into() };
+        code.words = if code.words == "soleil-guitare" {
+            "lune-piano".into()
+        } else {
+            "soleil-guitare".into()
+        };
         // L'expéditeur, lui, ne peut pas savoir que le code était faux : il attend le bon
         // destinataire jusqu'à ce qu'on annule.
         let cancel = std::sync::Arc::new(AtomicBool::new(false));
         let sending = {
             let relay = relay.clone();
             let cancel = cancel.clone();
-            std::thread::spawn(move || pending.finish(&relay, &source, &offer(7), &cancel, |_, _, _| {}))
+            std::thread::spawn(move || {
+                pending.finish(&relay, &source, &offer(7), &cancel, |_, _, _| {})
+            })
         };
-        let err = receive(&relay, &code, &dir.path().join("x"), &AtomicBool::new(false), |_, _, _| {}).unwrap_err();
+        let err = receive(
+            &relay,
+            &code,
+            &dir.path().join("x"),
+            &AtomicBool::new(false),
+            |_, _, _| {},
+        )
+        .unwrap_err();
         assert!(err.contains("Code incorrect"), "{err}");
         cancel.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(sending.join().unwrap().unwrap_err().contains("annulé"));

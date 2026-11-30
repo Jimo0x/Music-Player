@@ -15,7 +15,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
-use super::common::{cleanup_attempt, create_attempt_directory, join_logs, network_failure, truncate_log};
+use super::common::{
+    cleanup_attempt, create_attempt_directory, join_logs, network_failure, truncate_log,
+};
 use super::import::STAGING_DIR;
 use super::spotdl::{resolve_runner, Runner};
 use super::JobError;
@@ -79,7 +81,11 @@ struct SpotdlTrack {
 #[tauri::command(async)]
 pub fn fetch_read_link(app: tauri::AppHandle, url: String) -> Result<LinkPlaylist, String> {
     // Lien court du bouton « Partager » de l'appli Spotify : suivi jusqu'au vrai lien.
-    let url = if is_short_link(&url) { resolve_short_link(&url)? } else { url };
+    let url = if is_short_link(&url) {
+        resolve_short_link(&url)?
+    } else {
+        url
+    };
     let link = validate_spotify_link(&url)?;
     let embed = super::spotify_embed::read(link.kind.segment(), link.id());
     // Playlist peut-être coupée à 100 : spotDL (ordinateur) lit la liste complète, s'il est là.
@@ -87,7 +93,11 @@ pub fn fetch_read_link(app: tauri::AppHandle, url: String) -> Result<LinkPlaylis
     if embed.is_ok() && !maybe_cut {
         return embed.map_err(|error| error.to_string());
     }
-    let full = if cfg!(target_os = "android") { Err(INSTALL_MESSAGE.to_owned()) } else { read_with_spotdl(&app, &link) };
+    let full = if cfg!(target_os = "android") {
+        Err(INSTALL_MESSAGE.to_owned())
+    } else {
+        read_with_spotdl(&app, &link)
+    };
     match (embed, full) {
         (_, Ok(list)) => Ok(list),
         (Ok(mut list), Err(_)) => {
@@ -108,7 +118,9 @@ pub struct MediaLink {
 
 #[tauri::command(async)]
 pub fn fetch_read_media_link(url: String) -> Result<MediaLink, String> {
-    super::ytdlp::read_media_link(&url).map(|(name, tracks)| MediaLink { name, tracks }).map_err(|error| error.to_string())
+    super::ytdlp::read_media_link(&url)
+        .map(|(name, tracks)| MediaLink { name, tracks })
+        .map_err(|error| error.to_string())
 }
 
 /// Lecture complète par spotDL (ordinateur).
@@ -124,7 +136,8 @@ fn read_with_spotdl(app: &tauri::AppHandle, link: &ValidatedLink) -> Result<Link
         JobError::ToolMissing(_) => INSTALL_MESSAGE.to_owned(),
         other => other.to_string(),
     })?;
-    read_link_with_runner(runner, link, &Path::new(&root).join(STAGING_DIR), &cancel).map_err(|error| error.to_string())
+    read_link_with_runner(runner, link, &Path::new(&root).join(STAGING_DIR), &cancel)
+        .map_err(|error| error.to_string())
 }
 
 impl Kind {
@@ -149,7 +162,8 @@ impl ValidatedLink {
 fn validate_spotify_link(input: &str) -> Result<ValidatedLink, String> {
     let input = input.trim();
     let (kind, id) = if let Some(uri) = input.strip_prefix("spotify:") {
-        uri.split_once(':').ok_or_else(|| "Lien Spotify incomplet.".to_owned())?
+        uri.split_once(':')
+            .ok_or_else(|| "Lien Spotify incomplet.".to_owned())?
     } else {
         let rest = input
             .strip_prefix("https://open.spotify.com/")
@@ -171,12 +185,21 @@ fn validate_spotify_link(input: &str) -> Result<ValidatedLink, String> {
         "playlist" => Kind::Playlist,
         "album" => Kind::Album,
         "track" => Kind::Track,
-        _ => return Err("Le lien doit désigner une playlist, un album ou un morceau Spotify.".to_owned()),
+        _ => {
+            return Err(
+                "Le lien doit désigner une playlist, un album ou un morceau Spotify.".to_owned(),
+            )
+        }
     };
     if id.len() != 22 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-        return Err("Ce lien Spotify n'a pas un identifiant valide (22 lettres ou chiffres).".to_owned());
+        return Err(
+            "Ce lien Spotify n'a pas un identifiant valide (22 lettres ou chiffres).".to_owned(),
+        );
     }
-    Ok(ValidatedLink { kind, url: format!("https://open.spotify.com/{}/{id}", kind.segment()) })
+    Ok(ValidatedLink {
+        kind,
+        url: format!("https://open.spotify.com/{}/{id}", kind.segment()),
+    })
 }
 
 /// Hôtes des liens courts de Spotify (bouton « Partager » de l'appli, anciens liens).
@@ -187,7 +210,10 @@ const SHORT_MAX_PAGE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Hôte d'une adresse https (sans port ni chemin), en minuscules.
 fn https_host(url: &str) -> Option<String> {
-    let rest = url.trim().strip_prefix("https://").or_else(|| url.trim().strip_prefix("http://"))?;
+    let rest = url
+        .trim()
+        .strip_prefix("https://")
+        .or_else(|| url.trim().strip_prefix("http://"))?;
     let host = rest.split(['/', '?', '#']).next()?;
     (!host.is_empty() && !host.contains(['@', ':'])).then(|| host.to_ascii_lowercase())
 }
@@ -201,10 +227,14 @@ fn is_short_link(url: &str) -> bool {
 /// redirection ; les `\/` du JSON sont d'abord remis en `/`.
 fn find_spotify_url(text: &str) -> Option<String> {
     let text = text.replace("\\/", "/");
-    text.match_indices("https://open.spotify.com/").find_map(|(at, _)| {
-        let candidate: String = text[at..].chars().take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '<' | '>' | '\\')).collect();
-        validate_spotify_link(&candidate).ok().map(|link| link.url)
-    })
+    text.match_indices("https://open.spotify.com/")
+        .find_map(|(at, _)| {
+            let candidate: String = text[at..]
+                .chars()
+                .take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '<' | '>' | '\\'))
+                .collect();
+            validate_spotify_link(&candidate).ok().map(|link| link.url)
+        })
 }
 
 /// Suit un lien court (redirections une à une, hôtes de Spotify seulement) jusqu'au lien
@@ -229,7 +259,12 @@ fn resolve_short_link(input: &str) -> Result<String, String> {
             .map_err(|error| format!("Spotify ne répond pas : {error}"))?;
         let status = response.status().as_u16();
         if (300..400).contains(&status) {
-            let location = response.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+            let location = response
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
             if let Some(found) = find_spotify_url(&location) {
                 return Ok(found);
             }
@@ -239,7 +274,12 @@ fn resolve_short_link(input: &str) -> Result<String, String> {
         if status != 200 {
             return Err(format!("Spotify a répondu {status} pour ce lien court."));
         }
-        let page = response.body_mut().with_config().limit(SHORT_MAX_PAGE_BYTES).read_to_string().unwrap_or_default();
+        let page = response
+            .body_mut()
+            .with_config()
+            .limit(SHORT_MAX_PAGE_BYTES)
+            .read_to_string()
+            .unwrap_or_default();
         return find_spotify_url(&page).ok_or_else(|| unreadable.to_owned());
     }
     Err(unreadable.to_owned())
@@ -248,22 +288,36 @@ fn resolve_short_link(input: &str) -> Result<String, String> {
 /// `intl-fr`, `intl-pt`, `intl-pt-br`…
 fn is_locale(part: &str) -> bool {
     part.strip_prefix("intl-").is_some_and(|locale| {
-        (2..=5).contains(&locale.len()) && locale.bytes().all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
+        (2..=5).contains(&locale.len())
+            && locale
+                .bytes()
+                .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
     })
 }
 
-fn read_link_with_runner(runner: Runner, link: &ValidatedLink, staging: &Path, cancel: &AtomicBool) -> Result<LinkPlaylist, JobError> {
+fn read_link_with_runner(
+    runner: Runner,
+    link: &ValidatedLink,
+    staging: &Path,
+    cancel: &AtomicBool,
+) -> Result<LinkPlaylist, JobError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(JobError::Cancelled);
     }
     let attempt_dir = create_attempt_directory(staging)?;
     let save_file = attempt_dir.join("lien.spotdl");
-    let result = run_save(runner, &link.url, &save_file, cancel).and_then(|()| read_spotdl_file(&save_file, link.kind));
+    let result = run_save(runner, &link.url, &save_file, cancel)
+        .and_then(|()| read_spotdl_file(&save_file, link.kind));
     cleanup_attempt(&attempt_dir);
     result
 }
 
-fn run_save(runner: Runner, link: &str, save_file: &Path, cancel: &AtomicBool) -> Result<(), JobError> {
+fn run_save(
+    runner: Runner,
+    link: &str,
+    save_file: &Path,
+    cancel: &AtomicBool,
+) -> Result<(), JobError> {
     let mut command = runner.command();
     command
         // Le lien suit directement l'opération (après les options, spotDL le refuse) et sans
@@ -296,23 +350,42 @@ fn run_save(runner: Runner, link: &str, save_file: &Path, cancel: &AtomicBool) -
 }
 
 fn read_spotdl_file(path: &Path, kind: Kind) -> Result<LinkPlaylist, JobError> {
-    let file = File::open(path).map_err(|error| JobError::Failed(format!("spotDL n'a rien écrit pour ce lien : {error}")))?;
+    let file = File::open(path).map_err(|error| {
+        JobError::Failed(format!("spotDL n'a rien écrit pour ce lien : {error}"))
+    })?;
     let mut bytes = Vec::new();
     file.take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|error| JobError::Failed(format!("Impossible de lire le résultat de spotDL : {error}")))?;
+        .map_err(|error| {
+            JobError::Failed(format!(
+                "Impossible de lire le résultat de spotDL : {error}"
+            ))
+        })?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err(JobError::Failed("Le résultat de spotDL dépasse 20 Mo.".to_owned()));
+        return Err(JobError::Failed(
+            "Le résultat de spotDL dépasse 20 Mo.".to_owned(),
+        ));
     }
-    let entries: Vec<SpotdlTrack> =
-        serde_json::from_slice(&bytes).map_err(|error| JobError::Failed(format!("Résultat de spotDL illisible : {error}")))?;
+    let entries: Vec<SpotdlTrack> = serde_json::from_slice(&bytes)
+        .map_err(|error| JobError::Failed(format!("Résultat de spotDL illisible : {error}")))?;
     if entries.len() > MAX_TRACKS {
-        return Err(JobError::Failed(format!("Le lien contient plus de {MAX_TRACKS} morceaux.")));
+        return Err(JobError::Failed(format!(
+            "Le lien contient plus de {MAX_TRACKS} morceaux."
+        )));
     }
 
-    let named = |value: Option<&str>| value.map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned);
+    let named = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    };
     let list_name = named(entries.iter().find_map(|entry| entry.list_name.as_deref()));
-    let first_album = named(entries.first().and_then(|entry| entry.album_name.as_deref()));
+    let first_album = named(
+        entries
+            .first()
+            .and_then(|entry| entry.album_name.as_deref()),
+    );
     let first_title = named(entries.first().map(|entry| entry.name.as_str()));
 
     let tracks: Vec<LinkTrack> = entries
@@ -336,13 +409,20 @@ fn read_spotdl_file(path: &Path, kind: Kind) -> Result<LinkPlaylist, JobError> {
             Some(LinkTrack {
                 title,
                 artist,
-                album: entry.album_name.map(|album| album.trim().to_owned()).unwrap_or_default(),
-                duration_secs: entry.duration.filter(|duration| duration.is_finite() && *duration > 0.0),
+                album: entry
+                    .album_name
+                    .map(|album| album.trim().to_owned())
+                    .unwrap_or_default(),
+                duration_secs: entry
+                    .duration
+                    .filter(|duration| duration.is_finite() && *duration > 0.0),
             })
         })
         .collect();
     if tracks.is_empty() {
-        return Err(JobError::Failed("Aucun morceau lisible derrière ce lien (playlist privée ou vide ?).".to_owned()));
+        return Err(JobError::Failed(
+            "Aucun morceau lisible derrière ce lien (playlist privée ou vide ?).".to_owned(),
+        ));
     }
 
     // Nom donné par spotDL ; à défaut, l'album ou le titre selon le type de lien.
@@ -351,21 +431,32 @@ fn read_spotdl_file(path: &Path, kind: Kind) -> Result<LinkPlaylist, JobError> {
         Kind::Track => first_title,
         Kind::Playlist => None,
     };
-    let name = list_name.or(fallback).unwrap_or_else(|| "Playlist Spotify".to_owned());
-    Ok(LinkPlaylist { name, tracks, partial: false })
+    let name = list_name
+        .or(fallback)
+        .unwrap_or_else(|| "Playlist Spotify".to_owned());
+    Ok(LinkPlaylist {
+        name,
+        tracks,
+        partial: false,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
 
-    use super::{find_spotify_url, is_short_link, read_spotdl_file, resolve_short_link, validate_spotify_link, Kind, LinkTrack};
+    use super::{
+        find_spotify_url, is_short_link, read_spotdl_file, resolve_short_link,
+        validate_spotify_link, Kind, LinkTrack,
+    };
 
     #[test]
     fn short_links_are_recognised_and_followed_only_on_spotify_hosts() {
         assert!(is_short_link("https://spotify.link/AbCdEf123"));
         assert!(is_short_link("https://spoti.fi/3xYz"));
-        assert!(!is_short_link("https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8"));
+        assert!(!is_short_link(
+            "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8"
+        ));
         assert!(!is_short_link("https://spotify.link.evil.com/x"));
         assert!(!is_short_link("https://user@spotify.link/x"));
         assert!(resolve_short_link("https://example.com/x").is_err());
@@ -375,10 +466,28 @@ mod tests {
     fn finds_the_spotify_link_in_a_redirect_or_a_page() {
         let id = "4PTG3Z6ehGkBFwjybzWkR8";
         let expected = Some(format!("https://open.spotify.com/track/{id}"));
-        assert_eq!(find_spotify_url(&format!("https://open.spotify.com/track/{id}?si=abc&utm_source=copy-link")), expected);
-        assert_eq!(find_spotify_url(&format!(r#"<a href="https://open.spotify.com/intl-fr/track/{id}?si=x">"#)), expected);
-        assert_eq!(find_spotify_url(&format!(r#"{{"url":"https:\/\/open.spotify.com\/track\/{id}"}}"#)), expected);
-        assert_eq!(find_spotify_url("https://open.spotify.com/ puis https://open.spotify.com/artist/x"), None);
+        assert_eq!(
+            find_spotify_url(&format!(
+                "https://open.spotify.com/track/{id}?si=abc&utm_source=copy-link"
+            )),
+            expected
+        );
+        assert_eq!(
+            find_spotify_url(&format!(
+                r#"<a href="https://open.spotify.com/intl-fr/track/{id}?si=x">"#
+            )),
+            expected
+        );
+        assert_eq!(
+            find_spotify_url(&format!(
+                r#"{{"url":"https:\/\/open.spotify.com\/track\/{id}"}}"#
+            )),
+            expected
+        );
+        assert_eq!(
+            find_spotify_url("https://open.spotify.com/ puis https://open.spotify.com/artist/x"),
+            None
+        );
     }
 
     const ID: &str = "0123456789ABCDEFGHIJKL";
@@ -386,13 +495,32 @@ mod tests {
     #[test]
     fn accepte_les_liens_spotify_et_les_reconstruit() {
         for (input, expected) in [
-            (format!("https://open.spotify.com/playlist/{ID}"), format!("https://open.spotify.com/playlist/{ID}")),
-            (format!("  https://open.spotify.com/album/{ID}?si=abc-123_X&pt=x  "), format!("https://open.spotify.com/album/{ID}")),
-            (format!("https://open.spotify.com/intl-fr/track/{ID}#x"), format!("https://open.spotify.com/track/{ID}")),
-            (format!("https://open.spotify.com/intl-pt-br/playlist/{ID}/"), format!("https://open.spotify.com/playlist/{ID}")),
-            (format!("spotify:playlist:{ID}"), format!("https://open.spotify.com/playlist/{ID}")),
+            (
+                format!("https://open.spotify.com/playlist/{ID}"),
+                format!("https://open.spotify.com/playlist/{ID}"),
+            ),
+            (
+                format!("  https://open.spotify.com/album/{ID}?si=abc-123_X&pt=x  "),
+                format!("https://open.spotify.com/album/{ID}"),
+            ),
+            (
+                format!("https://open.spotify.com/intl-fr/track/{ID}#x"),
+                format!("https://open.spotify.com/track/{ID}"),
+            ),
+            (
+                format!("https://open.spotify.com/intl-pt-br/playlist/{ID}/"),
+                format!("https://open.spotify.com/playlist/{ID}"),
+            ),
+            (
+                format!("spotify:playlist:{ID}"),
+                format!("https://open.spotify.com/playlist/{ID}"),
+            ),
         ] {
-            assert_eq!(validate_spotify_link(&input).map(|link| link.url), Ok(expected), "{input}");
+            assert_eq!(
+                validate_spotify_link(&input).map(|link| link.url),
+                Ok(expected),
+                "{input}"
+            );
         }
     }
 
@@ -427,7 +555,12 @@ mod tests {
         assert_eq!(playlist.name, "Ma playlist");
         assert_eq!(
             playlist.tracks,
-            vec![LinkTrack { title: "Titre".into(), artist: "Artiste, Invité".into(), album: "Album".into(), duration_secs: Some(180.0) }]
+            vec![LinkTrack {
+                title: "Titre".into(),
+                artist: "Artiste, Invité".into(),
+                album: "Album".into(),
+                duration_secs: Some(180.0)
+            }]
         );
     }
 
@@ -435,8 +568,15 @@ mod tests {
     fn nomme_un_album_sans_nom_de_liste_d_apres_l_album() {
         let directory = tempfile::tempdir().expect("dossier temporaire");
         let path = directory.path().join("test.spotdl");
-        fs::write(&path, r#"[{"name":"Titre","artists":"Artiste","album_name":"Mon album"}]"#).expect("fichier de test");
-        assert_eq!(read_spotdl_file(&path, Kind::Album).expect("lecture").name, "Mon album");
+        fs::write(
+            &path,
+            r#"[{"name":"Titre","artists":"Artiste","album_name":"Mon album"}]"#,
+        )
+        .expect("fichier de test");
+        assert_eq!(
+            read_spotdl_file(&path, Kind::Album).expect("lecture").name,
+            "Mon album"
+        );
     }
 
     #[test]
@@ -454,15 +594,28 @@ mod tests {
         use std::sync::atomic::AtomicBool;
         let cancel = AtomicBool::new(false);
         let runner = super::resolve_runner(&cancel).expect("spotDL trouvé");
-        let link = validate_spotify_link("https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8?si=x").expect("lien");
+        let link =
+            validate_spotify_link("https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8?si=x")
+                .expect("lien");
         let staging = tempfile::tempdir().expect("dossier");
-        let playlist = super::read_link_with_runner(runner, &link, staging.path(), &cancel).expect("lecture du lien");
+        let playlist = super::read_link_with_runner(runner, &link, staging.path(), &cancel)
+            .expect("lecture du lien");
         println!("{playlist:?}");
         assert_eq!(playlist.tracks.len(), 1);
         let track = &playlist.tracks[0];
-        assert!(track.title.to_lowercase().contains("never gonna give you up"), "{track:?}");
+        assert!(
+            track
+                .title
+                .to_lowercase()
+                .contains("never gonna give you up"),
+            "{track:?}"
+        );
         assert!(track.artist.contains("Rick Astley"), "{track:?}");
         assert!(track.duration_secs.is_some_and(|d| d > 150.0), "{track:?}");
-        assert_eq!(fs::read_dir(staging.path()).expect("dossier").count(), 0, "dossier de tâche effacé");
+        assert_eq!(
+            fs::read_dir(staging.path()).expect("dossier").count(),
+            0,
+            "dossier de tâche effacé"
+        );
     }
 }

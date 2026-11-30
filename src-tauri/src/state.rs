@@ -105,10 +105,6 @@ impl AppState {
     }
 
     pub fn find_track(&self, id: &str) -> Option<Track> {
-        self.library
-            .locked()
-            .iter()
-            .find(|t| t.id == id)
-            .cloned()
+        self.library.locked().iter().find(|t| t.id == id).cloned()
     }
 }

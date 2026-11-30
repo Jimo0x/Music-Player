@@ -36,7 +36,9 @@ pub struct Tracker {
 }
 
 fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 impl Tracker {
@@ -80,7 +82,10 @@ impl Tracker {
 
     /// Écoute en cours (pour la sauvegarder à la fermeture), si elle compte déjà.
     pub fn current(&self) -> Option<&Listen> {
-        self.current.as_ref().map(|(l, _)| l).filter(|l| l.secs >= MIN_LISTEN_SECS)
+        self.current
+            .as_ref()
+            .map(|(l, _)| l)
+            .filter(|l| l.secs >= MIN_LISTEN_SECS)
     }
 }
 
@@ -104,8 +109,10 @@ pub fn record(data_dir: &Path, listen: &Listen) -> Result<(), String> {
 
 /// Ajoute les écoutes absentes de l'historique (même début et même titre : déjà là).
 pub fn merge(data_dir: &Path, listens: Vec<Listen>) -> Result<usize, String> {
-    let mut known: std::collections::HashSet<(u64, String)> =
-        load_all(data_dir).into_iter().map(|l| (l.started, l.title)).collect();
+    let mut known: std::collections::HashSet<(u64, String)> = load_all(data_dir)
+        .into_iter()
+        .map(|l| (l.started, l.title))
+        .collect();
     let mut added = 0;
     for listen in listens {
         if listen.secs < MIN_LISTEN_SECS || !known.insert((listen.started, listen.title.clone())) {
@@ -142,7 +149,10 @@ pub fn save_pending(data_dir: &Path, listen: Option<&Listen>) {
 /// Au lancement : enregistre l'écoute laissée en cours la dernière fois.
 pub fn recover_pending(data_dir: &Path) {
     let path = pending_path(data_dir);
-    if let Some(listen) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Listen>(&b).ok()) {
+    if let Some(listen) = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Listen>(&b).ok())
+    {
         if listen.secs >= MIN_LISTEN_SECS {
             let _ = record(data_dir, &listen);
         }
@@ -152,12 +162,18 @@ pub fn recover_pending(data_dir: &Path) {
 
 /// Toutes les écoutes enregistrées (fichiers de toutes les années).
 pub fn load_all(data_dir: &Path) -> Vec<Listen> {
-    let Ok(entries) = std::fs::read_dir(dir(data_dir)) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(dir(data_dir)) else {
+        return Vec::new();
+    };
     let mut out: Vec<Listen> = entries
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-        .flat_map(|text| text.lines().filter_map(|l| serde_json::from_str::<Listen>(l).ok()).collect::<Vec<_>>())
+        .flat_map(|text| {
+            text.lines()
+                .filter_map(|l| serde_json::from_str::<Listen>(l).ok())
+                .collect::<Vec<_>>()
+        })
         .collect();
     out.sort_by_key(|l| l.started);
     out
@@ -194,7 +210,16 @@ mod tests {
     #[test]
     fn a_listen_left_pending_is_recovered_once() {
         let dir = tempfile::tempdir().unwrap();
-        let listen = Listen { track_id: "x".into(), title: "T".into(), artist: "A".into(), album: "B".into(), genre: None, started: 1_790_000_000, secs: 95.0, duration_secs: 200.0 };
+        let listen = Listen {
+            track_id: "x".into(),
+            title: "T".into(),
+            artist: "A".into(),
+            album: "B".into(),
+            genre: None,
+            started: 1_790_000_000,
+            secs: 95.0,
+            duration_secs: 200.0,
+        };
         save_pending(dir.path(), Some(&listen));
         recover_pending(dir.path());
         recover_pending(dir.path());
@@ -204,7 +229,16 @@ mod tests {
     #[test]
     fn records_and_reloads_listens() {
         let dir = tempfile::tempdir().unwrap();
-        let listen = Listen { track_id: "x".into(), title: "T".into(), artist: "A".into(), album: "B".into(), genre: None, started: 1_790_000_000, secs: 61.5, duration_secs: 200.0 };
+        let listen = Listen {
+            track_id: "x".into(),
+            title: "T".into(),
+            artist: "A".into(),
+            album: "B".into(),
+            genre: None,
+            started: 1_790_000_000,
+            secs: 61.5,
+            duration_secs: 200.0,
+        };
         record(dir.path(), &listen).unwrap();
         record(dir.path(), &listen).unwrap();
         assert_eq!(load_all(dir.path()), vec![listen.clone(), listen]);
@@ -213,11 +247,31 @@ mod tests {
     #[test]
     fn merging_a_backup_skips_listens_already_there() {
         let dir = tempfile::tempdir().unwrap();
-        let listen = Listen { track_id: "x".into(), title: "T".into(), artist: "A".into(), album: "B".into(), genre: None, started: 1_790_000_000, secs: 61.5, duration_secs: 200.0 };
+        let listen = Listen {
+            track_id: "x".into(),
+            title: "T".into(),
+            artist: "A".into(),
+            album: "B".into(),
+            genre: None,
+            started: 1_790_000_000,
+            secs: 61.5,
+            duration_secs: 200.0,
+        };
         record(dir.path(), &listen).unwrap();
-        let other = Listen { started: 1_790_000_500, ..listen.clone() };
-        let skipped = Listen { secs: 3.0, started: 1_790_001_000, ..listen.clone() };
-        let added = merge(dir.path(), vec![listen.clone(), other.clone(), other.clone(), skipped]).unwrap();
+        let other = Listen {
+            started: 1_790_000_500,
+            ..listen.clone()
+        };
+        let skipped = Listen {
+            secs: 3.0,
+            started: 1_790_001_000,
+            ..listen.clone()
+        };
+        let added = merge(
+            dir.path(),
+            vec![listen.clone(), other.clone(), other.clone(), skipped],
+        )
+        .unwrap();
         assert_eq!(added, 1);
         assert_eq!(load_all(dir.path()).len(), 2);
     }

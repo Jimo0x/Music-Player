@@ -53,7 +53,10 @@ impl fmt::Display for SafePathError {
                 write!(formatter, "La sortie existe et n'est pas un fichier.")
             }
             Self::OutputIsSymlink => {
-                write!(formatter, "La sortie est un lien symbolique ; écriture refusée.")
+                write!(
+                    formatter,
+                    "La sortie est un lien symbolique ; écriture refusée."
+                )
             }
             Self::OutputUnavailable(error) => {
                 write!(formatter, "Sortie inaccessible : {error}")
@@ -128,13 +131,14 @@ pub fn sanitize_file_name(input: &str, extension: &str) -> String {
 /// Seuls les noms simples sont acceptés : les chemins absolus, séparateurs,
 /// répertoires parents, noms réservés Windows et sorties qui sont des liens
 /// symboliques sont refusés.
-pub fn safe_output_path(
-    dest_dir: &Path,
-    file_name: &str,
-) -> Result<PathBuf, SafePathError> {
+pub fn safe_output_path(dest_dir: &Path, file_name: &str) -> Result<PathBuf, SafePathError> {
     validate_file_name(file_name)?;
 
-    let destination = plain_path(dest_dir.canonicalize().map_err(SafePathError::DestinationUnavailable)?);
+    let destination = plain_path(
+        dest_dir
+            .canonicalize()
+            .map_err(SafePathError::DestinationUnavailable)?,
+    );
 
     if !destination.is_dir() {
         return Err(SafePathError::DestinationNotDirectory);
@@ -185,9 +189,7 @@ fn validate_file_name(file_name: &str) -> Result<(), SafePathError> {
     }
 
     if file_name == "." || file_name == ".." {
-        return Err(SafePathError::InvalidFileName(
-            "nom de répertoire interdit",
-        ));
+        return Err(SafePathError::InvalidFileName("nom de répertoire interdit"));
     }
 
     if file_name.len() > 240 {
@@ -227,9 +229,7 @@ fn validate_file_name(file_name: &str) -> Result<(), SafePathError> {
     }
 
     if is_reserved_windows_name(file_name) {
-        return Err(SafePathError::InvalidFileName(
-            "nom réservé par Windows",
-        ));
+        return Err(SafePathError::InvalidFileName("nom réservé par Windows"));
     }
 
     Ok(())
@@ -267,13 +267,21 @@ mod tests {
     fn accepte_un_nom_simple_dans_le_dossier() {
         let directory = tempfile::tempdir().expect("dossier temporaire");
 
-        let output = safe_output_path(directory.path(), "Artiste - Morceau.mp3")
-            .expect("chemin sûr");
+        let output =
+            safe_output_path(directory.path(), "Artiste - Morceau.mp3").expect("chemin sûr");
 
-        let expected = super::plain_path(directory.path().canonicalize().expect("chemin canonique"));
+        let expected =
+            super::plain_path(directory.path().canonicalize().expect("chemin canonique"));
         assert_eq!(output.parent(), Some(expected.as_path()));
-        assert!(!output.to_string_lossy().starts_with(r"\\?\"), "préfixe \\?\\ restant : {}", output.display());
-        assert_eq!(output.file_name().and_then(|name| name.to_str()), Some("Artiste - Morceau.mp3"));
+        assert!(
+            !output.to_string_lossy().starts_with(r"\\?\"),
+            "préfixe \\?\\ restant : {}",
+            output.display()
+        );
+        assert_eq!(
+            output.file_name().and_then(|name| name.to_str()),
+            Some("Artiste - Morceau.mp3")
+        );
     }
 
     #[test]
@@ -365,18 +373,36 @@ mod cas_reels {
     #[test]
     fn un_nom_nettoye_est_toujours_accepte_meme_tres_long_ou_non_latin() {
         let dir = tempfile::tempdir().expect("dossier");
-        let titles = [format!("{} b", "a".repeat(250)), "日本語のタイトル".repeat(12), "Titre .".into(), "Fin.".into(), "Ça va – Été".into()];
+        let titles = [
+            format!("{} b", "a".repeat(250)),
+            "日本語のタイトル".repeat(12),
+            "Titre .".into(),
+            "Fin.".into(),
+            "Ça va – Été".into(),
+        ];
         for title in titles {
             let name = sanitize_file_name(&title, "mp3");
             assert!(name.len() <= 240, "{name}");
-            assert!(safe_output_path(dir.path(), &name).is_ok(), "nom nettoyé refusé : {name}");
+            assert!(
+                safe_output_path(dir.path(), &name).is_ok(),
+                "nom nettoyé refusé : {name}"
+            );
         }
     }
 
     #[test]
     fn retire_le_prefixe_windows_des_chemins() {
-        assert_eq!(plain_path(PathBuf::from(r"\\?\C:\Musique\Reçus")), PathBuf::from(r"C:\Musique\Reçus"));
-        assert_eq!(plain_path(PathBuf::from(r"\\?\UNC\nas\musique")), PathBuf::from(r"\\nas\musique"));
-        assert_eq!(plain_path(PathBuf::from("/home/moi/Musique")), PathBuf::from("/home/moi/Musique"));
+        assert_eq!(
+            plain_path(PathBuf::from(r"\\?\C:\Musique\Reçus")),
+            PathBuf::from(r"C:\Musique\Reçus")
+        );
+        assert_eq!(
+            plain_path(PathBuf::from(r"\\?\UNC\nas\musique")),
+            PathBuf::from(r"\\nas\musique")
+        );
+        assert_eq!(
+            plain_path(PathBuf::from("/home/moi/Musique")),
+            PathBuf::from("/home/moi/Musique")
+        );
     }
 }

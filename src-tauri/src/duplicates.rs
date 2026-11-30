@@ -57,7 +57,9 @@ pub fn apply(
             continue;
         }
         for id in group.remove.iter().filter(|id| **id != group.keep) {
-            let Some(track) = library.iter().find(|t| &t.id == id) else { continue };
+            let Some(track) = library.iter().find(|t| &t.id == id) else {
+                continue;
+            };
             let path = Path::new(&track.path);
             if path.exists() {
                 let _ = remove_file(path);
@@ -125,18 +127,29 @@ mod tests {
     #[test]
     fn removes_copies_and_relinks_playlists_and_favorites() {
         let dir = tempfile::tempdir().unwrap();
-        let paths: Vec<_> = ["a.mp3", "b.mp3", "c.mp3"].iter().map(|n| dir.path().join(n)).collect();
+        let paths: Vec<_> = ["a.mp3", "b.mp3", "c.mp3"]
+            .iter()
+            .map(|n| dir.path().join(n))
+            .collect();
         for p in &paths {
             std::fs::write(p, b"x").unwrap();
         }
         let tracks: Vec<Track> = paths.iter().map(|p| track(p)).collect();
-        let (a, b, c) = (tracks[0].id.clone(), tracks[1].id.clone(), tracks[2].id.clone());
+        let (a, b, c) = (
+            tracks[0].id.clone(),
+            tracks[1].id.clone(),
+            tracks[2].id.clone(),
+        );
         let mut library = tracks.clone();
         let mut playlists = PlaylistStore::default();
         let p1 = playlists.create("Soir".into(), None);
-        playlists.add_tracks(&p1, vec![b.clone(), c.clone()]).unwrap();
+        playlists
+            .add_tracks(&p1, vec![b.clone(), c.clone()])
+            .unwrap();
         let p2 = playlists.create("Matin".into(), None);
-        playlists.add_tracks(&p2, vec![a.clone(), b.clone()]).unwrap();
+        playlists
+            .add_tracks(&p2, vec![a.clone(), b.clone()])
+            .unwrap();
         let mut favorites = FavoritesStore::default();
         favorites.toggle(&b);
 
@@ -144,10 +157,19 @@ mod tests {
             &mut library,
             &mut playlists,
             &mut favorites,
-            &[Removal { keep: a.clone(), remove: vec![b.clone(), a.clone()] }],
+            &[Removal {
+                keep: a.clone(),
+                remove: vec![b.clone(), a.clone()],
+            }],
             |p| std::fs::remove_file(p).map_err(|e| e.to_string()),
         );
-        assert_eq!(outcome, Outcome { removed: 1, failed: vec![] });
+        assert_eq!(
+            outcome,
+            Outcome {
+                removed: 1,
+                failed: vec![]
+            }
+        );
         assert!(!paths[1].exists() && paths[0].exists());
         assert_eq!(library.len(), 2);
         assert_eq!(playlists.get(&p1).unwrap().track_ids, vec![a.clone(), c]);
@@ -167,7 +189,10 @@ mod tests {
             &mut library,
             &mut PlaylistStore::default(),
             &mut FavoritesStore::default(),
-            &[Removal { keep: a, remove: vec![b] }],
+            &[Removal {
+                keep: a,
+                remove: vec![b],
+            }],
             |_| Err("refusé".into()),
         );
         assert_eq!(outcome.removed, 0);
@@ -186,7 +211,10 @@ mod tests {
             &mut library,
             &mut PlaylistStore::default(),
             &mut FavoritesStore::default(),
-            &[Removal { keep: a, remove: vec![b] }],
+            &[Removal {
+                keep: a,
+                remove: vec![b],
+            }],
             |_| panic!("rien à effacer"),
         );
         assert_eq!(outcome.removed, 1);

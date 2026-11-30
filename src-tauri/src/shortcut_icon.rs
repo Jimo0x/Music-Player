@@ -41,7 +41,8 @@ pub fn png_to_ico(png: &[u8]) -> Result<Vec<u8>, String> {
     use image::codecs::ico::{IcoEncoder, IcoFrame};
     use image::{imageops::FilterType, ExtendedColorType, ImageFormat};
 
-    let source = image::load_from_memory_with_format(png, ImageFormat::Png).map_err(|e| format!("Image illisible : {e}"))?;
+    let source = image::load_from_memory_with_format(png, ImageFormat::Png)
+        .map_err(|e| format!("Image illisible : {e}"))?;
     let side = source.width().max(source.height());
     let mut square = image::RgbaImage::new(side, side);
     image::imageops::overlay(
@@ -54,11 +55,14 @@ pub fn png_to_ico(png: &[u8]) -> Result<Vec<u8>, String> {
         .iter()
         .map(|&size| {
             let resized = image::imageops::resize(&square, size, size, FilterType::Lanczos3);
-            IcoFrame::as_png(resized.as_raw(), size, size, ExtendedColorType::Rgba8).map_err(|e| e.to_string())
+            IcoFrame::as_png(resized.as_raw(), size, size, ExtendedColorType::Rgba8)
+                .map_err(|e| e.to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut out = Vec::new();
-    IcoEncoder::new(&mut out).encode_images(&frames).map_err(|e| e.to_string())?;
+    IcoEncoder::new(&mut out)
+        .encode_images(&frames)
+        .map_err(|e| e.to_string())?;
     Ok(out)
 }
 
@@ -73,7 +77,9 @@ pub fn sync(png: Option<&[u8]>, icons_dir: &Path, force: bool) -> Result<Option<
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_secs());
     let marker_path = icons_dir.join("raccourcis.json");
-    let previous: Option<Marker> = std::fs::read(&marker_path).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let previous: Option<Marker> = std::fs::read(&marker_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
 
     let (icon_file, location) = match png {
         Some(png) => {
@@ -88,26 +94,38 @@ pub fn sync(png: Option<&[u8]>, icons_dir: &Path, force: bool) -> Result<Option<
         None => (None, format!("{},0", exe.display())),
     };
     let wanted = Marker {
-        icon: icon_file.as_ref().map_or_else(|| "origine".to_string(), |p| p.display().to_string()),
+        icon: icon_file
+            .as_ref()
+            .map_or_else(|| "origine".to_string(), |p| p.display().to_string()),
         exe_stamp,
     };
     // Jamais changée et toujours d'origine : rien à rétablir.
-    if !force && (previous.as_ref() == Some(&wanted) || (previous.is_none() && icon_file.is_none())) {
+    if !force && (previous.as_ref() == Some(&wanted) || (previous.is_none() && icon_file.is_none()))
+    {
         return Ok(None);
     }
 
     let count = update_shortcuts(&exe, &location)?;
     std::fs::create_dir_all(icons_dir).ok();
-    std::fs::write(&marker_path, serde_json::to_vec(&wanted).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::write(
+        &marker_path,
+        serde_json::to_vec(&wanted).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
     remove_old_icons(icons_dir, icon_file.as_deref());
     Ok(Some(count))
 }
 
 fn remove_old_icons(dir: &Path, keep: Option<&Path>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
-        let is_icon = path.extension().is_some_and(|e| e == "ico") && path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("icone-"));
+        let is_icon = path.extension().is_some_and(|e| e == "ico")
+            && path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("icone-"));
         if is_icon && Some(path.as_path()) != keep {
             std::fs::remove_file(path).ok();
         }
@@ -146,13 +164,23 @@ foreach ($dir in $dirs) {
 Write-Output $count
 "#;
     let output = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            SCRIPT,
+        ])
         .env("MP_EXE", exe)
         .env("MP_ICON", location)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("Impossible de modifier les raccourcis : {e}"))?;
-    let count = String::from_utf8_lossy(&output.stdout).trim().parse::<usize>().unwrap_or(0);
+    let count = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<usize>()
+        .unwrap_or(0);
     refresh_shell_icons();
     Ok(count)
 }
@@ -161,7 +189,14 @@ Write-Output $count
 #[cfg(windows)]
 fn refresh_shell_icons() {
     use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
-    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
+    unsafe {
+        SHChangeNotify(
+            SHCNE_ASSOCCHANGED as i32,
+            SHCNF_IDLIST,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
 }
 
 #[cfg(not(windows))]
@@ -180,7 +215,9 @@ mod tests {
     fn sample_png() -> Vec<u8> {
         let img = image::RgbaImage::from_pixel(64, 40, image::Rgba([200, 50, 120, 255]));
         let mut png = Vec::new();
-        image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
         png
     }
 

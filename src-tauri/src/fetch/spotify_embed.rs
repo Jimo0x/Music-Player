@@ -45,18 +45,47 @@ pub fn read(kind: &str, id: &str) -> Result<LinkPlaylist, JobError> {
 
 /// Lit la liste dans le JSON `__NEXT_DATA__` de la page.
 pub fn parse_page(page: &str) -> Result<LinkPlaylist, JobError> {
-    let unreadable = || JobError::Failed("Spotify a changé sa page : la liste des morceaux est illisible.".to_owned());
-    let start_tag = page.find("<script id=\"__NEXT_DATA__\"").ok_or_else(unreadable)?;
-    let start = page[start_tag..].find('>').map(|i| start_tag + i + 1).ok_or_else(unreadable)?;
-    let end = page[start..].find("</script>").map(|i| start + i).ok_or_else(unreadable)?;
+    let unreadable = || {
+        JobError::Failed(
+            "Spotify a changé sa page : la liste des morceaux est illisible.".to_owned(),
+        )
+    };
+    let start_tag = page
+        .find("<script id=\"__NEXT_DATA__\"")
+        .ok_or_else(unreadable)?;
+    let start = page[start_tag..]
+        .find('>')
+        .map(|i| start_tag + i + 1)
+        .ok_or_else(unreadable)?;
+    let end = page[start..]
+        .find("</script>")
+        .map(|i| start + i)
+        .ok_or_else(unreadable)?;
     let data: Value = serde_json::from_str(&page[start..end]).map_err(|_| unreadable())?;
-    let entity = data.pointer("/props/pageProps/state/data/entity").ok_or_else(unreadable)?;
+    let entity = data
+        .pointer("/props/pageProps/state/data/entity")
+        .ok_or_else(unreadable)?;
 
-    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_owned();
-    let secs = |v: &Value| v.get("duration").and_then(Value::as_f64).filter(|ms| *ms > 0.0).map(|ms| (ms / 1000.0).round());
+    let text = |v: &Value, key: &str| {
+        v.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let secs = |v: &Value| {
+        v.get("duration")
+            .and_then(Value::as_f64)
+            .filter(|ms| *ms > 0.0)
+            .map(|ms| (ms / 1000.0).round())
+    };
     let name = {
         let n = text(entity, "name");
-        if n.is_empty() { text(entity, "title") } else { n }
+        if n.is_empty() {
+            text(entity, "title")
+        } else {
+            n
+        }
     };
 
     let tracks: Vec<LinkTrack> = match entity.get("type").and_then(Value::as_str) {
@@ -64,12 +93,26 @@ pub fn parse_page(page: &str) -> Result<LinkPlaylist, JobError> {
             let artists: Vec<String> = entity
                 .get("artists")
                 .and_then(Value::as_array)
-                .map(|list| list.iter().filter_map(|a| a.get("name").and_then(Value::as_str)).map(str::to_owned).collect())
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|a| a.get("name").and_then(Value::as_str))
+                        .map(str::to_owned)
+                        .collect()
+                })
                 .unwrap_or_default();
-            vec![LinkTrack { title: name.clone(), artist: artists.join(", "), album: String::new(), duration_secs: secs(entity) }]
+            vec![LinkTrack {
+                title: name.clone(),
+                artist: artists.join(", "),
+                album: String::new(),
+                duration_secs: secs(entity),
+            }]
         }
         Some("playlist" | "album") => {
-            let album = if entity.get("type").and_then(Value::as_str) == Some("album") { name.clone() } else { String::new() };
+            let album = if entity.get("type").and_then(Value::as_str) == Some("album") {
+                name.clone()
+            } else {
+                String::new()
+            };
             entity
                 .get("trackList")
                 .and_then(Value::as_array)
@@ -90,7 +133,11 @@ pub fn parse_page(page: &str) -> Result<LinkPlaylist, JobError> {
     if tracks.is_empty() {
         return Err(JobError::NotFound);
     }
-    Ok(LinkPlaylist { name, tracks, partial: false })
+    Ok(LinkPlaylist {
+        name,
+        tracks,
+        partial: false,
+    })
 }
 
 #[cfg(test)]
@@ -98,7 +145,9 @@ mod tests {
     use super::*;
 
     fn page(entity: &str) -> String {
-        format!(r#"<html><script id="__NEXT_DATA__" type="application/json">{{"props":{{"pageProps":{{"state":{{"data":{{"entity":{entity}}}}}}}}}}}</script></html>"#)
+        format!(
+            r#"<html><script id="__NEXT_DATA__" type="application/json">{{"props":{{"pageProps":{{"state":{{"data":{{"entity":{entity}}}}}}}}}}}</script></html>"#
+        )
     }
 
     #[test]
@@ -134,7 +183,12 @@ mod tests {
     #[ignore]
     fn lit_une_vraie_page_spotify() {
         let list = read("album", "4yP0hdKOZPNshxUOjY0cZj").unwrap();
-        println!("{} : {} morceaux, premier {:?}", list.name, list.tracks.len(), list.tracks.first());
+        println!(
+            "{} : {} morceaux, premier {:?}",
+            list.name,
+            list.tracks.len(),
+            list.tracks.first()
+        );
         assert_eq!(list.tracks.len(), 14);
     }
 }

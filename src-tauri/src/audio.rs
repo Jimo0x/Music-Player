@@ -8,10 +8,10 @@
 //! silence) : chaque commande est exécutée sous `catch_unwind`, et un fichier que le décodeur
 //! intégré refuse — ou sur lequel il panique — est retenté via `ffmpeg`.
 
-use crate::state::Locked;
 use crate::eq::{EqGains, EqSource};
 use crate::ffmpeg;
 use crate::opus;
+use crate::state::Locked;
 use rodio::{Decoder, DeviceSinkBuilder, Player, Source};
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
@@ -30,12 +30,16 @@ static OUTPUT_CHOICE: Mutex<Option<String>> = Mutex::new(None);
 static SWITCH_OUTPUT: AtomicBool = AtomicBool::new(false);
 
 pub fn output_choice() -> Option<String> {
-    OUTPUT_CHOICE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    OUTPUT_CHOICE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 /// Retient la sortie choisie ; `switch_now` : rouvrir le flux tout de suite.
 pub fn set_output_choice(name: Option<String>, switch_now: bool) {
-    *OUTPUT_CHOICE.lock().unwrap_or_else(|e| e.into_inner()) = name.filter(|n| !n.trim().is_empty());
+    *OUTPUT_CHOICE.lock().unwrap_or_else(|e| e.into_inner()) =
+        name.filter(|n| !n.trim().is_empty());
     if switch_now {
         SWITCH_OUTPUT.store(true, Ordering::SeqCst);
     }
@@ -45,10 +49,17 @@ pub fn set_output_choice(name: Option<String>, switch_now: bool) {
 pub fn output_devices() -> Vec<String> {
     use rodio::cpal::traits::{DeviceTrait, HostTrait};
     let host = rodio::cpal::default_host();
-    let default = host.default_output_device().and_then(|d| d.description().ok()).map(|d| d.name().to_string());
+    let default = host
+        .default_output_device()
+        .and_then(|d| d.description().ok())
+        .map(|d| d.name().to_string());
     let mut names: Vec<String> = host
         .output_devices()
-        .map(|devices| devices.filter_map(|d| d.description().ok().map(|desc| desc.name().to_string())).collect())
+        .map(|devices| {
+            devices
+                .filter_map(|d| d.description().ok().map(|desc| desc.name().to_string()))
+                .collect()
+        })
         .unwrap_or_default();
     names.dedup();
     if let Some(default) = default {
@@ -135,7 +146,10 @@ impl AudioHandle {
     #[cfg(test)]
     pub fn silent() -> Self {
         let (tx, _) = mpsc::channel::<AudioCommand>();
-        Self { tx: Mutex::new(tx), status: Arc::new(Mutex::new(AudioStatus::default())) }
+        Self {
+            tx: Mutex::new(tx),
+            status: Arc::new(Mutex::new(AudioStatus::default())),
+        }
     }
 
     fn send(&self, cmd: AudioCommand) {
@@ -280,7 +294,9 @@ pub fn open_decoder(path: &str) -> Result<BoxedSource, String> {
         match direct {
             Ok(decoder) => return Ok(decoder),
             Err(_) if crate::dolby::is_dolby(file_path) => {}
-            Err(error) if !opus::is_opus(file_path) && !ffmpeg::ffmpeg_available() => return Err(error),
+            Err(error) if !opus::is_opus(file_path) && !ffmpeg::ffmpeg_available() => {
+                return Err(error)
+            }
             Err(_) => {}
         }
     }
@@ -291,13 +307,16 @@ pub fn open_decoder(path: &str) -> Result<BoxedSource, String> {
             .unwrap_or_else(|_| Err("décodeur Dolby en échec".to_string()));
         match decoded {
             Ok(source) => return Ok(Box::new(source)),
-            Err(error) if !ffmpeg::ffmpeg_available() => return Err(format!("{error} ; {}", ffmpeg::dolby_message())),
+            Err(error) if !ffmpeg::ffmpeg_available() => {
+                return Err(format!("{error} ; {}", ffmpeg::dolby_message()))
+            }
             Err(_) => {}
         }
     }
     // Opus (Ogg ou MP4) : décodé ici, sans ffmpeg (absent d'Android). Sous panique ou échec, ffmpeg s'il existe.
     if opus::is_opus(file_path) {
-        let decoded = panic::catch_unwind(|| opus_decoder(file_path)).unwrap_or_else(|_| Err("décodeur Opus en échec".to_string()));
+        let decoded = panic::catch_unwind(|| opus_decoder(file_path))
+            .unwrap_or_else(|_| Err("décodeur Opus en échec".to_string()));
         match decoded {
             Ok(decoder) => return Ok(decoder),
             Err(error) if !ffmpeg::ffmpeg_available() => return Err(error),
@@ -334,7 +353,12 @@ impl Engine {
                     let player = Player::connect_new(&self.mixer);
                     player.set_volume(volume);
                     self.volume = volume;
-                    player.append(crate::spectrum::Tap::new(crate::immersive::ImmersiveSource::new(EqSource::new(decoder, self.eq_gains.clone()))));
+                    player.append(crate::spectrum::Tap::new(
+                        crate::immersive::ImmersiveSource::new(EqSource::new(
+                            decoder,
+                            self.eq_gains.clone(),
+                        )),
+                    ));
                     self.player = Some(Arc::new(player));
                     self.pending_seek = None;
                     let mut st = status.locked();
@@ -446,7 +470,8 @@ fn open_output(lost: &Arc<AtomicBool>) -> Result<rodio::MixerDeviceSink, String>
     if let Some(device) = output_choice().as_deref().and_then(device_named) {
         let on_error = on_error.clone();
         let chosen = panic::catch_unwind(AssertUnwindSafe(move || {
-            DeviceSinkBuilder::from_device(device).and_then(|b| b.with_error_callback(on_error).open_sink_or_fallback())
+            DeviceSinkBuilder::from_device(device)
+                .and_then(|b| b.with_error_callback(on_error).open_sink_or_fallback())
         }));
         match chosen {
             Ok(Ok(device)) => return Ok(device),
@@ -574,8 +599,7 @@ fn audio_thread_main(
     let mut engine = match new_engine(&eq_gains) {
         Ok(engine) => Some(engine),
         Err(e) => {
-            status.locked().device_error =
-                Some(format!("Aucune sortie audio disponible : {e}"));
+            status.locked().device_error = Some(format!("Aucune sortie audio disponible : {e}"));
             None
         }
     };

@@ -270,7 +270,10 @@ mod tests {
         assert!(store.playlists.is_empty());
         // Le fichier abîmé reste récupérable, même après la sauvegarde suivante.
         store.save(&path).unwrap();
-        assert_eq!(fs::read(dir.path().join("playlists.json.abime")).unwrap(), b"{ceci n'est pas du json valide");
+        assert_eq!(
+            fs::read(dir.path().join("playlists.json.abime")).unwrap(),
+            b"{ceci n'est pas du json valide"
+        );
     }
 
     #[test]

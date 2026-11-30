@@ -173,7 +173,9 @@ pub fn install(data_dir: &Path, mut progress: impl FnMut(u64, u64)) -> Result<()
                     }
                     failures += 1;
                     if failures >= 3 {
-                        return Err(outcome.err().unwrap_or_else(|| "Téléchargement interrompu.".into()));
+                        return Err(outcome
+                            .err()
+                            .unwrap_or_else(|| "Téléchargement interrompu.".into()));
                     }
                     std::thread::sleep(Duration::from_secs(2 * failures));
                 }
@@ -200,7 +202,8 @@ fn decode_mono_16k(path: &Path) -> Result<Vec<f32>, String> {
     use symphonia::core::audio::SampleBuffer;
     use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
 
-    let unreadable = || "Ce format de fichier ne peut pas être synchronisé automatiquement.".to_string();
+    let unreadable =
+        || "Ce format de fichier ne peut pas être synchronisé automatiquement.".to_string();
     let mut format = crate::library::open_format(path).ok_or_else(unreadable)?;
     let track = format
         .tracks()
@@ -293,9 +296,21 @@ impl Tokens {
         let file: File = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         Ok(Self {
-            text: file.model.vocab.into_iter().map(|(s, id)| (id, s)).collect(),
-            special: file.added_tokens.into_iter().map(|a| (a.content, a.id)).collect(),
-            byte_of: bytes_to_unicode().into_iter().map(|(b, c)| (c, b)).collect(),
+            text: file
+                .model
+                .vocab
+                .into_iter()
+                .map(|(s, id)| (id, s))
+                .collect(),
+            special: file
+                .added_tokens
+                .into_iter()
+                .map(|a| (a.content, a.id))
+                .collect(),
+            byte_of: bytes_to_unicode()
+                .into_iter()
+                .map(|(b, c)| (c, b))
+                .collect(),
         })
     }
 
@@ -362,14 +377,17 @@ enum Model {
 impl Model {
     fn load(path: &Path, config: Config, device: &Device) -> candle::Result<Self> {
         if cfg!(target_arch = "aarch64") {
-            let vb = candle_transformers::quantized_var_builder::VarBuilder::from_gguf(path, device)?;
+            let vb =
+                candle_transformers::quantized_var_builder::VarBuilder::from_gguf(path, device)?;
             return Ok(Self::Compressed(Whisper::load(&vb, config)?));
         }
         let mut file = fs::File::open(path)?;
         let content = candle::quantized::gguf_file::Content::read(&mut file)?;
         let mut tensors = HashMap::new();
         for name in content.tensor_infos.keys() {
-            let tensor = content.tensor(&mut file, name, device)?.dequantize(device)?;
+            let tensor = content
+                .tensor(&mut file, name, device)?
+                .dequantize(device)?;
             tensors.insert(name.clone(), tensor);
         }
         let vb = candle_nn::VarBuilder::from_tensors(tensors, candle::DType::F32, device);
@@ -459,7 +477,12 @@ impl Recognizer {
 
     /// Prédiction du jeton suivant ; au premier pas, aussi celle qui suit le seul début de
     /// transcription (probabilité « pas de voix », langue).
-    fn logits(&mut self, tokens: &[u32], audio: &Tensor, first: bool) -> candle::Result<(Option<Tensor>, Tensor)> {
+    fn logits(
+        &mut self,
+        tokens: &[u32],
+        audio: &Tensor,
+        first: bool,
+    ) -> candle::Result<(Option<Tensor>, Tensor)> {
         let input = Tensor::new(tokens, &self.device)?.unsqueeze(0)?;
         let ys = self.model.decode(&input, audio, first)?;
         let (_, len, _) = ys.dims3()?;
@@ -468,7 +491,11 @@ impl Recognizer {
         } else {
             None
         };
-        let last = self.model.final_linear(&ys.i((..1, len - 1..))?)?.i(0)?.i(0)?;
+        let last = self
+            .model
+            .final_linear(&ys.i((..1, len - 1..))?)?
+            .i(0)?
+            .i(0)?;
         Ok((start, last))
     }
 
@@ -513,7 +540,9 @@ impl Recognizer {
             let mut logits = logits.broadcast_add(&self.suppress)?.to_vec1::<f32>()?;
             let ts = self.first_timestamp as usize;
             let generated_part = &tokens[prefix..];
-            let last_ts = generated_part.last().is_some_and(|&t| t >= self.first_timestamp);
+            let last_ts = generated_part
+                .last()
+                .is_some_and(|&t| t >= self.first_timestamp);
             let before_ts = generated_part.len() < 2
                 || generated_part[generated_part.len() - 2] >= self.first_timestamp;
             if generated_part.is_empty() {
@@ -539,7 +568,11 @@ impl Recognizer {
                 }
             }
             // Bornes croissantes.
-            if let Some(&previous) = generated_part.iter().rev().find(|&&t| t >= self.first_timestamp) {
+            if let Some(&previous) = generated_part
+                .iter()
+                .rev()
+                .find(|&&t| t >= self.first_timestamp)
+            {
                 for v in logits.iter_mut().take(previous as usize).skip(ts) {
                     *v = f32::NEG_INFINITY;
                 }
@@ -550,7 +583,11 @@ impl Recognizer {
                 .max_by(|a, b| a.1.total_cmp(b.1))
                 .map(|(i, v)| (i as u32, *v))
                 .unwrap_or((self.eot, 0.0));
-            let total: f32 = logits.iter().filter(|v| v.is_finite()).map(|v| (v - best).exp()).sum();
+            let total: f32 = logits
+                .iter()
+                .filter(|v| v.is_finite())
+                .map(|v| (v - best).exp())
+                .sum();
             logprob_sum += -(total.ln() as f64);
             generated += 1;
             on_step(generated, max_len);
@@ -578,7 +615,11 @@ impl Recognizer {
                 if let Some(s) = start {
                     let words = self.tokens.decode(&text);
                     if !words.trim().is_empty() && time > s {
-                        out.push(Segment { start: s, end: time, text: words.trim().to_string() });
+                        out.push(Segment {
+                            start: s,
+                            end: time,
+                            text: words.trim().to_string(),
+                        });
                     }
                 }
                 text.clear();
@@ -612,10 +653,19 @@ pub fn reset_cancel() {
 }
 
 /// Reconnaît le morceau entier, fenêtre par fenêtre. `progress` va de 0 à 1.
-fn transcribe(data_dir: &Path, samples: &[f32], mut progress: impl FnMut(f32)) -> Result<Vec<Segment>, String> {
+fn transcribe(
+    data_dir: &Path,
+    samples: &[f32],
+    mut progress: impl FnMut(f32),
+) -> Result<Vec<Segment>, String> {
     let err = |e: candle::Error| format!("Reconnaissance impossible : {e}");
     let mut recognizer = Recognizer::load(data_dir)?;
-    let filters: Vec<f32> = MEL_FILTERS.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let filters: Vec<f32> = MEL_FILTERS
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
     let mel = m::audio::pcm_to_mel(recognizer.model.config(), samples, &filters);
     let bins = recognizer.model.config().num_mel_bins;
     let frames = mel.len() / bins;
@@ -665,7 +715,11 @@ struct Heard {
 fn heard_words(segments: &[Segment]) -> Vec<Heard> {
     let mut out = Vec::new();
     for s in segments {
-        let words: Vec<String> = normalize(&s.text).split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect();
+        let words: Vec<String> = normalize(&s.text)
+            .split(' ')
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect();
         let total: usize = words.iter().map(|w| w.chars().count() + 1).sum();
         let mut before = 0usize;
         for w in words {
@@ -684,7 +738,11 @@ fn levenshtein(a: &[char], b: &[char]) -> usize {
         row[0] = i + 1;
         for (j, cb) in b.iter().enumerate() {
             let current = row[j + 1];
-            row[j + 1] = if ca == cb { previous } else { 1 + previous.min(row[j]).min(row[j + 1]) };
+            row[j + 1] = if ca == cb {
+                previous
+            } else {
+                1 + previous.min(row[j]).min(row[j + 1])
+            };
             previous = current;
         }
     }
@@ -709,7 +767,11 @@ fn similarity(a: &str, b: &str) -> f32 {
 /// Instant de départ de chaque ligne de `lines`, d'après les passages reconnus : alignement
 /// des mots (programmation dynamique, comme pour comparer deux textes), puis interpolation des
 /// lignes sans mot reconnu. `None` si trop peu de lignes ont pu être calées pour s'y fier.
-pub fn align_lines(lines: &[String], segments: &[Segment], duration: f64) -> Option<Vec<LyricLine>> {
+pub fn align_lines(
+    lines: &[String],
+    segments: &[Segment],
+    duration: f64,
+) -> Option<Vec<LyricLine>> {
     let lines: Vec<&String> = lines.iter().filter(|l| !normalize(l).is_empty()).collect();
     if lines.is_empty() {
         return None;
@@ -776,7 +838,9 @@ pub fn align_lines(lines: &[String], segments: &[Segment], duration: f64) -> Opt
     let mut first_word = 0usize;
     for (line, slot) in times.iter_mut().enumerate() {
         let count = words.iter().filter(|(_, l)| *l == line).count();
-        if let Some((pos, t)) = (first_word..first_word + count).find_map(|w| anchor[w].map(|t| (w - first_word, t))) {
+        if let Some((pos, t)) =
+            (first_word..first_word + count).find_map(|w| anchor[w].map(|t| (w - first_word, t)))
+        {
             *slot = Some((t - pos as f64 * WORD_SECS).max(0.0));
         }
         first_word += count;
@@ -787,7 +851,11 @@ pub fn align_lines(lines: &[String], segments: &[Segment], duration: f64) -> Opt
         return None;
     }
     // Lignes sans mot reconnu : réparties entre les lignes calées qui les entourent.
-    let known: Vec<(usize, f64)> = times.iter().enumerate().filter_map(|(i, t)| t.map(|t| (i, t))).collect();
+    let known: Vec<(usize, f64)> = times
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| t.map(|t| (i, t)))
+        .collect();
     let mut filled = vec![0f64; lines.len()];
     for (i, slot) in filled.iter_mut().enumerate() {
         *slot = match times[i] {
@@ -796,7 +864,9 @@ pub fn align_lines(lines: &[String], segments: &[Segment], duration: f64) -> Opt
                 let before = known.iter().rev().find(|(k, _)| *k < i);
                 let after = known.iter().find(|(k, _)| *k > i);
                 match (before, after) {
-                    (Some(&(a, ta)), Some(&(b, tb))) => ta + (tb - ta) * (i - a) as f64 / (b - a) as f64,
+                    (Some(&(a, ta)), Some(&(b, tb))) => {
+                        ta + (tb - ta) * (i - a) as f64 / (b - a) as f64
+                    }
                     (Some(&(a, ta)), None) => ta + (i - a) as f64 * 3.0,
                     (None, Some(&(b, tb))) => (tb - (b - i) as f64 * 3.0).max(0.0),
                     (None, None) => 0.0,
@@ -851,7 +921,11 @@ mod tests {
     use super::*;
 
     fn seg(start: f64, end: f64, text: &str) -> Segment {
-        Segment { start, end, text: text.into() }
+        Segment {
+            start,
+            end,
+            text: text.into(),
+        }
     }
 
     #[test]
@@ -884,7 +958,11 @@ mod tests {
         .map(|s| s.to_string())
         .collect();
         let segments = [
-            seg(4.0, 9.0, "il veut sa foutre au don junio quand junie junino"),
+            seg(
+                4.0,
+                9.0,
+                "il veut sa foutre au don junio quand junie junino",
+            ),
             seg(10.0, 13.0, "c'est ce bod qui donne le la"),
             // « Mais bébé viens on rentre » pas reconnu du tout.
             seg(20.0, 23.0, "carrément il se fait tard"),
@@ -900,11 +978,17 @@ mod tests {
 
     #[test]
     fn unrelated_recognition_is_refused() {
-        let lines: Vec<String> = ["Sous les néons de la ville", "Je compte les heures qui filent"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let segments = [seg(0.0, 5.0, "thank you for watching"), seg(6.0, 9.0, "music")];
+        let lines: Vec<String> = [
+            "Sous les néons de la ville",
+            "Je compte les heures qui filent",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let segments = [
+            seg(0.0, 5.0, "thank you for watching"),
+            seg(6.0, 9.0, "music"),
+        ];
         assert!(align_lines(&lines, &segments, 60.0).is_none());
     }
 
@@ -928,7 +1012,12 @@ mod tests {
         // Whisper place souvent le début du premier passage à 0 s, même après un silence.
         assert!(lines[0].time_ms <= 3_500);
         for w in lines.windows(2) {
-            assert!(w[1].time_ms >= w[0].time_ms + 3_500, "{} puis {}", w[0].time_ms, w[1].time_ms);
+            assert!(
+                w[1].time_ms >= w[0].time_ms + 3_500,
+                "{} puis {}",
+                w[0].time_ms,
+                w[1].time_ms
+            );
         }
     }
 
@@ -939,16 +1028,25 @@ mod tests {
     fn timing_on_a_real_song() {
         let data = PathBuf::from(std::env::var("MP_ALIGN_DATA").expect("MP_ALIGN_DATA"));
         let song = std::env::var("MP_ALIGN_SONG").expect("MP_ALIGN_SONG");
-        let plain = std::fs::read_to_string(std::env::var("MP_ALIGN_TEXT").expect("MP_ALIGN_TEXT")).unwrap();
+        let plain = std::fs::read_to_string(std::env::var("MP_ALIGN_TEXT").expect("MP_ALIGN_TEXT"))
+            .unwrap();
         let started = std::time::Instant::now();
         let mut last = -1.0;
         let result = synchronize(&data, Path::new(&song), 0.0, &plain, |f| {
             if f - last >= 0.1 {
                 last = f;
-                eprintln!("{:>3.0} % après {:.1} s", f * 100.0, started.elapsed().as_secs_f64());
+                eprintln!(
+                    "{:>3.0} % après {:.1} s",
+                    f * 100.0,
+                    started.elapsed().as_secs_f64()
+                );
             }
         });
-        eprintln!("terminé en {:.1} s : {:?}", started.elapsed().as_secs_f64(), result.as_ref().map(|l| l.len()));
+        eprintln!(
+            "terminé en {:.1} s : {:?}",
+            started.elapsed().as_secs_f64(),
+            result.as_ref().map(|l| l.len())
+        );
     }
 
     #[test]

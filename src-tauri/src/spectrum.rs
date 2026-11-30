@@ -25,7 +25,12 @@ struct Ring {
 }
 
 static RING: LazyLock<Mutex<Ring>> = LazyLock::new(|| {
-    Mutex::new(Ring { samples: vec![0.0; WINDOW], cursor: 0, sample_rate: 44_100, fresh: false })
+    Mutex::new(Ring {
+        samples: vec![0.0; WINDOW],
+        cursor: 0,
+        sample_rate: 44_100,
+        fresh: false,
+    })
 });
 
 /// Source qui laisse passer le son tel quel en gardant une copie mono des échantillons.
@@ -42,7 +47,14 @@ impl<I: Source<Item = f32>> Tap<I> {
     pub fn new(input: I) -> Self {
         let channels = input.channels().get() as usize;
         let sample_rate = input.sample_rate().get();
-        Self { input, channels, sample_rate, channel: 0, sum: 0.0, batch: Vec::with_capacity(BATCH) }
+        Self {
+            input,
+            channels,
+            sample_rate,
+            channel: 0,
+            sum: 0.0,
+            batch: Vec::with_capacity(BATCH),
+        }
     }
 
     fn flush(&mut self) {
@@ -127,7 +139,9 @@ pub fn analyse(window: &[f32], sample_rate: u32) -> Vec<u8> {
             Complex::new(s * w, 0.0)
         })
         .collect();
-    FftPlanner::<f32>::new().plan_fft_forward(n).process(&mut buffer);
+    FftPlanner::<f32>::new()
+        .plan_fft_forward(n)
+        .process(&mut buffer);
     let bin_hz = sample_rate as f32 / n as f32;
     let (low, high) = (40.0f32, 16_000.0f32.min(sample_rate as f32 / 2.0));
     (0..BANDS)
@@ -136,7 +150,10 @@ pub fn analyse(window: &[f32], sample_rate: u32) -> Vec<u8> {
             let f1 = low * (high / low).powf((b + 1) as f32 / BANDS as f32);
             let i0 = ((f0 / bin_hz) as usize).max(1);
             let i1 = ((f1 / bin_hz) as usize).max(i0 + 1).min(n / 2);
-            let peak = buffer[i0..i1].iter().map(|c| c.norm()).fold(0.0f32, f32::max);
+            let peak = buffer[i0..i1]
+                .iter()
+                .map(|c| c.norm())
+                .fold(0.0f32, f32::max);
             // Amplitude → dB, de -70 dB (0) à 0 dB (255) pour une sinusoïde pleine échelle.
             let db = 20.0 * (peak / (n as f32 / 4.0)).max(1e-9).log10();
             (((db + 70.0) / 70.0).clamp(0.0, 1.0) * 255.0) as u8
@@ -151,8 +168,9 @@ mod tests {
     #[test]
     fn a_pure_tone_lights_its_own_band() {
         let rate = 44_100;
-        let tone: Vec<f32> =
-            (0..WINDOW).map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / rate as f32).sin() * 0.8).collect();
+        let tone: Vec<f32> = (0..WINDOW)
+            .map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / rate as f32).sin() * 0.8)
+            .collect();
         let bands = analyse(&tone, rate);
         assert_eq!(bands.len(), BANDS);
         let loudest = bands.iter().enumerate().max_by_key(|(_, v)| **v).unwrap().0;
