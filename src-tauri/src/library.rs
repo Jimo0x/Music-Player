@@ -759,7 +759,11 @@ fn embed_cover(path: &Path, data: &[u8]) -> Result<(), String> {
         tagged.insert_tag(Tag::new(kind));
     }
     let tag = tagged.primary_tag_mut().ok_or_else(|| "Étiquette introuvable après création.".to_string())?;
-    tag.push_picture(Picture::new_unchecked(PictureType::CoverFront, Some(MimeType::Jpeg), None, data.to_vec()));
+    let picture = Picture::unchecked(data.to_vec())
+    .pic_type(PictureType::CoverFront)
+    .mime_type(MimeType::Jpeg)
+    .build();
+tag.push_picture(picture);
     tagged.save_to_path(path, WriteOptions::default()).map_err(|error| error.to_string())
 }
 
