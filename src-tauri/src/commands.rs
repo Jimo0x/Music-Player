@@ -171,10 +171,12 @@ pub fn backfill_missing_covers(app: AppHandle) -> Result<u64, String> {
     let _ = app.emit("cover-backfill-progress", CoverBackfillProgress { done: total, total, found });
 
     if found > 0 {
+                let paths_to_reread: Vec<String> = state.library.locked().iter().filter(|t| !t.has_cover).map(|t| t.path.clone()).collect();
+        let refreshed: Vec<Track> = paths_to_reread.iter().filter_map(|path| library::read_track(Path::new(path))).collect();
         let tracks = {
             let mut library = state.library.locked();
-            for track in library.iter_mut().filter(|t| !t.has_cover) {
-                if let Some(fresh) = library::read_track(Path::new(&track.path)) {
+            for fresh in refreshed {
+                if let Some(track) = library.iter_mut().find(|t| t.path == fresh.path) {
                     *track = fresh;
                 }
             }
