@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getVersion } from "@tauri-apps/api/app";
 import { RELEASES } from "@/lib/whatsNew";
-import { api } from "@/lib/api";
+import { api, onCoverBackfillProgress } from "@/lib/api";
 import { openDefaultApps } from "@/lib/androidMedia";
 import { formatCollection } from "@/lib/format";
 import Equalizer from "@/components/Equalizer.vue";
@@ -19,7 +19,11 @@ import DamagedFiles from "@/components/DamagedFiles.vue";
 import BackupSection from "@/components/BackupSection.vue";
 import DevicesSection from "@/components/DevicesSection.vue";
 import NotificationsSection from "@/components/NotificationsSection.vue";
+ HEAD
 import LockScreenSection from "@/components/LockScreenSection.vue";
+
+import LanguageSection from "@/components/LanguageSection.vue";
+ 8c1cdc76af10163f3c6e63c5e37e0f299effb5ab
 import AdminAccess from "@/components/AdminAccess.vue";
 import Icon from "@/components/Icon.vue";
 import LegalDialog from "@/components/LegalDialog.vue";
@@ -41,6 +45,33 @@ onMounted(() => {
 async function toggleAlign(on: boolean) {
   if (on) await lyrics.enableAlign();
   else lyrics.disableAlign();
+}
+
+// Pochettes manquantes (#25) : morceaux importés avant le correctif, ou dont la recherche
+// n'avait rien trouvé à l'époque.
+const missingCovers = computed(() => library.tracks.filter((t) => !t.has_cover && !t.damage).length);
+const backfilling = ref(false);
+const backfillProgress = ref<{ done: number; total: number; found: number } | null>(null);
+let offBackfill: (() => void) | undefined;
+onMounted(async () => {
+  offBackfill = await onCoverBackfillProgress((p) => {
+    backfillProgress.value = p;
+  });
+});
+onBeforeUnmount(() => offBackfill?.());
+async function backfillCovers() {
+  backfilling.value = true;
+  backfillProgress.value = null;
+  try {
+    // La bibliothèque se met à jour toute seule par l'événement « library-updated » (voir
+    // App.vue), avec les morceaux retouchés relus : pas besoin de relancer un scan ici.
+    const found = await api.backfillMissingCovers();
+    ui.notify(found > 0 ? `${found} pochette${found > 1 ? "s" : ""} retrouvée${found > 1 ? "s" : ""}.` : "Aucune pochette trouvée pour ces morceaux.");
+  } catch (e) {
+    ui.notify(`Recherche de pochettes impossible : ${e}`);
+  } finally {
+    backfilling.value = false;
+  }
 }
 
 const importing = ref(false);
@@ -167,6 +198,10 @@ const shortcuts = [
         <button type="button" class="pill pill-ghost" @click="ui.go({ name: 'spotify' })">
           <Icon name="import" :size="15" /> Importer de Spotify…
         </button>
+        <button v-if="missingCovers > 0" type="button" class="pill pill-ghost" :disabled="backfilling" @click="backfillCovers">
+          <Icon name="image" :size="15" />
+          {{ backfilling ? (backfillProgress ? `Recherche… ${backfillProgress.done}/${backfillProgress.total}` : "Recherche…") : `Retrouver ${missingCovers} pochette${missingCovers > 1 ? "s" : ""} manquante${missingCovers > 1 ? "s" : ""}` }}
+        </button>
       </div>
       <p v-if="library.error" class="error">{{ library.error }}</p>
       <label class="toggle">
@@ -240,6 +275,7 @@ const shortcuts = [
     </section>
 
     <DamagedFiles />
+    <LanguageSection />
     <DevicesSection />
     <NotificationsSection />
     <LockScreenSection />
