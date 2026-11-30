@@ -140,13 +140,16 @@ struct CoverBackfillProgress {
     found: u64,
 }
 
-/// Recherche une pochette pour les morceaux qui n'en ont pas (importés, ou téléchargés avant
-/// le correctif #25) : même recherche que la page Télécharger (titre et artiste), vignette du
-/// premier résultat embarquée dans le fichier déjà présent dans la bibliothèque, sans rien
-/// retélécharger. Avancement en événements « cover-backfill-progress » ; bibliothèque relue et
-/// mise en cache à la fin pour les morceaux retouchés. Renvoie le nombre de pochettes trouvées.
+/// Recherche une pochette pour les morceaux qui n'en ont pas, parmi ceux que l'interface
+/// désigne par leur identifiant (jamais toute la bibliothèque : les notes vocales et
+/// enregistrements, entre autres, n'ont rien à y faire). Même recherche que la page Télécharger
+/// (titre et artiste), vignette du résultat qui correspond le mieux (titre, artiste, durée —
+/// voir `library::backfill_cover`) embarquée dans le fichier déjà présent dans la bibliothèque,
+/// sans rien retélécharger. Avancement en événements « cover-backfill-progress » ; bibliothèque
+/// relue et mise en cache à la fin pour les morceaux retouchés. Renvoie le nombre de pochettes
+/// trouvées.
 #[tauri::command(async)]
-pub fn backfill_missing_covers(app: AppHandle) -> Result<u64, String> {
+pub fn backfill_missing_covers(app: AppHandle, track_ids: Vec<String>) -> Result<u64, String> {
     let state = app.state::<AppState>();
     if state.backfilling_covers.swap(true, Ordering::SeqCst) {
         return Err("Une recherche de pochettes est déjà en cours.".to_string());
@@ -159,7 +162,14 @@ pub fn backfill_missing_covers(app: AppHandle) -> Result<u64, String> {
     }
     let _guard = Done(&state.backfilling_covers);
 
-    let missing: Vec<Track> = state.library.locked().iter().filter(|t| !t.has_cover && t.damage.is_none()).cloned().collect();
+    let requested: std::collections::HashSet<String> = track_ids.into_iter().collect();
+    let missing: Vec<Track> = state
+        .library
+        .locked()
+        .iter()
+        .filter(|t| requested.contains(&t.id) && !t.has_cover && t.damage.is_none())
+        .cloned()
+        .collect();
     let total = missing.len() as u64;
     let mut found = 0u64;
     for (i, track) in missing.iter().enumerate() {
@@ -171,7 +181,9 @@ pub fn backfill_missing_covers(app: AppHandle) -> Result<u64, String> {
     let _ = app.emit("cover-backfill-progress", CoverBackfillProgress { done: total, total, found });
 
     if found > 0 {
-                let paths_to_reread: Vec<String> = state.library.locked().iter().filter(|t| !t.has_cover).map(|t| t.path.clone()).collect();
+        // Seuls les morceaux qu'on vient de retoucher : pas toute la bibliothèque, qui peut
+        // contenir d'autres morceaux sans pochette jamais passés par ce lot.
+        let paths_to_reread: Vec<String> = missing.iter().map(|t| t.path.clone()).collect();
         let refreshed: Vec<Track> = paths_to_reread.iter().filter_map(|path| library::read_track(Path::new(path))).collect();
         let tracks = {
             let mut library = state.library.locked();

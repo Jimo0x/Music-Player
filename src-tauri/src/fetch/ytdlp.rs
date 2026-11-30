@@ -197,7 +197,11 @@ fn present_results(candidates: Vec<Candidate>) -> Vec<SearchResult> {
     let mut ranked: Vec<(u8, SearchResult)> = candidates
         .into_iter()
         .map(|c| {
-            let thumbnail = video_id(&c.url).map(|id| format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"));
+            // hqdefault (480x360) plutôt que mqdefault (320x180) : toujours disponible, et
+            // moins flou une fois embarqué comme pochette (#31, point 2). Pas encore recadrée
+            // en carré — ça demanderait de décoder le JPEG (nouvelle fonctionnalité de la
+            // dépendance `image`, zone protégée : à discuter avec Mahouna).
+            let thumbnail = video_id(&c.url).map(|id| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
             let (title, artist, rank) = present(&c.title, &c.artist, c.duration_secs);
             (rank, SearchResult { title, artist, duration_secs: c.duration_secs, url: c.url, thumbnail })
         })

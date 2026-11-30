@@ -43,8 +43,10 @@ async function toggleAlign(on: boolean) {
 }
 
 // Pochettes manquantes (#25) : morceaux importés avant le correctif, ou dont la recherche
-// n'avait rien trouvé à l'époque.
-const missingCovers = computed(() => library.tracks.filter((t) => !t.has_cover && !t.damage).length);
+// n'avait rien trouvé à l'époque. `library.tracks` écarte déjà les vocaux et enregistrements
+// (voir `sortKinds`) : on ne lance jamais de recherche YouTube sur un vocal WhatsApp.
+const missingCoverIds = computed(() => library.tracks.filter((t) => !t.has_cover && !t.damage).map((t) => t.id));
+const missingCovers = computed(() => missingCoverIds.value.length);
 const backfilling = ref(false);
 const backfillProgress = ref<{ done: number; total: number; found: number } | null>(null);
 let offBackfill: (() => void) | undefined;
@@ -55,12 +57,16 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => offBackfill?.());
 async function backfillCovers() {
+  const ids = missingCoverIds.value;
+  if (!window.confirm(`Chercher une pochette sur YouTube pour ${ids.length} morceau${ids.length > 1 ? "x" : ""} ? Rien n'est retéléchargé : seule la vignette du résultat le plus proche (titre, artiste, durée) est ajoutée au fichier déjà présent.`)) {
+    return;
+  }
   backfilling.value = true;
   backfillProgress.value = null;
   try {
     // La bibliothèque se met à jour toute seule par l'événement « library-updated » (voir
     // App.vue), avec les morceaux retouchés relus : pas besoin de relancer un scan ici.
-    const found = await api.backfillMissingCovers();
+    const found = await api.backfillMissingCovers(ids);
     ui.notify(found > 0 ? `${found} pochette${found > 1 ? "s" : ""} retrouvée${found > 1 ? "s" : ""}.` : "Aucune pochette trouvée pour ces morceaux.");
   } catch (e) {
     ui.notify(`Recherche de pochettes impossible : ${e}`);

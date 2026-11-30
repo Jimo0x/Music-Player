@@ -705,8 +705,9 @@ pub fn embedded_lyrics(path: &Path) -> Option<String> {
 
 /// Pochette manquante retrouvée après coup (#25, suite : morceaux déjà en bibliothèque avant
 /// ce correctif, ou téléchargés avant lui). Même recherche que la page Télécharger (titre et
-/// artiste), vignette YouTube du premier résultat embarquée directement dans le fichier déjà
-/// présent : ne retélécharge pas le son, et ne touche à rien si aucune vignette n'est trouvée.
+/// artiste), vignette du meilleur résultat embarquée directement dans le fichier déjà présent
+/// (voir `best_cover_match`) : ne retélécharge pas le son, et ne touche à rien si aucun résultat
+/// ne correspond assez.
 pub fn backfill_cover(track: &Track) -> Result<(), String> {
     let query = if track.artist.is_empty() || track.artist == UNKNOWN_ARTIST {
         track.title.clone()
@@ -714,12 +715,28 @@ pub fn backfill_cover(track: &Track) -> Result<(), String> {
         format!("{} {}", track.artist, track.title)
     };
     let results = crate::fetch::ytdlp::search_songs(&query).map_err(|error| error.to_string())?;
-    let thumbnail = results
-        .into_iter()
-        .find_map(|r| r.thumbnail)
-        .ok_or_else(|| "Aucune vignette trouvée pour ce morceau.".to_string())?;
+    let thumbnail = best_cover_match(track, &results)
+        .ok_or_else(|| "Aucun résultat ne correspond assez à ce morceau (titre, artiste, durée).".to_string())?;
     let bytes = fetch_thumbnail(&thumbnail)?;
     embed_cover(Path::new(&track.path), &bytes)
+}
+
+/// Vignette du résultat le plus fiable, jamais celle du premier résultat venu : même
+/// correspondance que la page Télécharger (titre, artiste, durée), pour ne pas embarquer la
+/// pochette d'un morceau différent. `None` si aucun résultat n'est accepté.
+fn best_cover_match(track: &Track, results: &[crate::fetch::ytdlp::SearchResult]) -> Option<String> {
+    use crate::fetch::matching::{score_match, TrackInfo};
+    let wanted = TrackInfo { title: &track.title, artist: &track.artist, duration_secs: Some(track.duration_secs) };
+    results
+        .iter()
+        .filter_map(|r| {
+            let thumbnail = r.thumbnail.clone()?;
+            let candidate = TrackInfo { title: &r.title, artist: &r.artist, duration_secs: r.duration_secs };
+            let score = score_match(wanted, candidate);
+            score.accepted.then_some((score.total, thumbnail))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, thumbnail)| thumbnail)
 }
 
 /// Vignette YouTube (`i.ytimg.com`), quelques dizaines de Ko en général : limite large par
@@ -760,10 +777,10 @@ fn embed_cover(path: &Path, data: &[u8]) -> Result<(), String> {
     }
     let tag = tagged.primary_tag_mut().ok_or_else(|| "Étiquette introuvable après création.".to_string())?;
     let picture = Picture::unchecked(data.to_vec())
-    .pic_type(PictureType::CoverFront)
-    .mime_type(MimeType::Jpeg)
-    .build();
-tag.push_picture(picture);
+        .pic_type(PictureType::CoverFront)
+        .mime_type(MimeType::Jpeg)
+        .build();
+    tag.push_picture(picture);
     tagged.save_to_path(path, WriteOptions::default()).map_err(|error| error.to_string())
 }
 
@@ -1001,5 +1018,52 @@ mod tests {
         save_cache(&file, "C:/Musique", &tracks).unwrap();
         assert_eq!(load_cache(&file, "C:/Musique").unwrap().len(), 1);
         assert!(load_cache(&file, "D:/Autre").is_none());
+    }
+
+    fn wanted_track(title: &str, artist: &str, duration_secs: f64) -> Track {
+        Track {
+            id: "t".into(),
+            path: "/x.mp3".into(),
+            title: title.into(),
+            artist: artist.into(),
+            album: UNKNOWN_ALBUM.into(),
+            album_artist: artist.into(),
+            track_no: None,
+            disc_no: None,
+            year: None,
+            genre: None,
+            duration_secs,
+            has_cover: false,
+            added_secs: 0,
+            damage: None,
+        }
+    }
+
+    fn result(title: &str, artist: &str, duration_secs: Option<f64>, thumbnail: &str) -> crate::fetch::ytdlp::SearchResult {
+        crate::fetch::ytdlp::SearchResult {
+            title: title.into(),
+            artist: artist.into(),
+            duration_secs,
+            url: "https://youtube.com/watch?v=x".into(),
+            thumbnail: Some(thumbnail.into()),
+        }
+    }
+
+    #[test]
+    fn backfill_picks_the_best_matching_result_not_the_first() {
+        let track = wanted_track("Trop beau", "Lomepal", 200.0);
+        let results = vec![
+            // Sans rapport : jamais pris, même en premier.
+            result("Vlog du jour 12", "Chaîne random", Some(600.0), "wrong.jpg"),
+            result("Trop beau (Clip officiel)", "Lomepal", Some(201.0), "right.jpg"),
+        ];
+        assert_eq!(best_cover_match(&track, &results), Some("right.jpg".to_string()));
+    }
+
+    #[test]
+    fn backfill_refuses_when_nothing_matches_well_enough() {
+        let track = wanted_track("Trop beau", "Lomepal", 200.0);
+        let results = vec![result("Vlog du jour 12", "Chaîne random", Some(600.0), "wrong.jpg")];
+        assert_eq!(best_cover_match(&track, &results), None);
     }
 }
