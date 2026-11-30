@@ -74,9 +74,32 @@ ont été supprimés le 20/11 avec l'accord du propriétaire.
 
 ## À faire ensuite
 
+**Mise à jour Android lente, faux « terminé »** (signalé le 28/11) : **corrigé le 28/11**, non
+publié (0.15.0). `ApkDownloader` (scripts/android-patch.mjs) remplace le gestionnaire de
+téléchargement d'Android : 4 parties en parallèle (plages HTTP), reprise de chaque partie là où
+elle s'est arrêtée (adresse signée de GitHub redemandée si elle expire), taille puis SHA-256
+vérifiées, un seul nouvel essai complet si le fichier est abîmé, messages clairs ; notification
+d'avancement au premier plan (service de transfert, titre « Mise à jour X »), écran éteint
+compris ; vitesse et temps restant affichés dans la fenêtre de mise à jour. Essai réel sur
+l'émulateur (appli compilée en 0.14.0 → 0.14.1 publiée, 92 Mo) : téléchargement complet,
+empreinte vérifiée, installateur ouvert. Constat d'origine : téléphone ≈50 ko/s contre 1,8 Mo/s
+sur le PC, même connexion. **À confirmer sur le Pixel 6 Pro** à la prochaine mise à jour.
+
 **Ensuite** :
 - Notifications comme WhatsApp, appli fermée (#22, Jimo0x).
-- Lecteur plein écran sur l'écran verrouillé Android, façon Apple Music (option B, 18/11).
+- **Lecteur plein écran sur l'écran verrouillé Android** (option B, 18/11) : **codé le 28/11**,
+  non publié (0.15.0), sur le modèle d'Apple Music (vidéo de référence du propriétaire). Option
+  « Écran verrouillé » des Réglages, désactivée d'office. Écran éteint avec un morceau chargé :
+  une notification plein écran (`BAL_ALLOW_PENDING_INTENT`) ouvre `LockPlayerActivity` derrière
+  l'écran noir. Deux vues : **écran verrouillé** (pochette en plein écran avec léger mouvement
+  pendant la lecture, heure et date en haut, panneau translucide en bas : titre, avancement,
+  commandes) ; un appui ouvre le **lecteur** (fond flouté, petite pochette et titre, **paroles
+  synchronisées** en grand, ligne chantée en blanc, appui sur une ligne = y aller). Glisser vers
+  le bas revient ; glisser vers le haut ou retour demande le déverrouillage. Sans pochette :
+  dégradé bleu et note. Paroles envoyées par la page (`AndroidMedia.lyrics`, décalage compris).
+  Rien d'autre de l'appli accessible. Android 14+ : autorisation « notifications plein écran ».
+  Essayé sur l'émulateur Android 14 (les deux vues, paroles de « Blinding Lights » au bon
+  minutage, commandes, déverrouillage) ; **pas encore sur le Pixel 6 Pro**.
 - Vérifications sur de vrais appareils (liste plus bas).
 - Traduction Français / English / langue du système (#23, Jimo0x).
 - Revue de sécurité, puis optimisation poussée.
