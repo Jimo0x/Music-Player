@@ -95,6 +95,14 @@ tempfile = "3"
 [profile.dev.package.opus-decoder]
 overflow-checks = false
 
+# Versions publiées (optimisation, 02/12/2026) : symboles retirés (≈ 10 Mo par APK d'architecture,
+# inutiles sur l'appareil : l'étape de Gradle qui devait le faire ne retirait rien) et LTO « thin »
+# (code plus petit et un peu plus rapide, sans trop allonger la CI). `panic` reste à « unwind » :
+# le moteur audio et les décodeurs rattrapent les paniques (`catch_unwind`).
+[profile.release]
+strip = "symbols"
+lto = "thin"
+
 # Linux : les mêmes commandes par MPRIS (écran verrouillé de KDE Plasma, GNOME…), en Rust pur
 # (zbus) : aucune bibliothèque système à installer.
 [target.'cfg(target_os = "linux")'.dependencies]
