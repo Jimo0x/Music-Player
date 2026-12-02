@@ -15,7 +15,9 @@ export interface Listen {
   duration_secs: number;
 }
 
-export type Period = { kind: "month"; year: number; month: number } | { kind: "year"; year: number };
+/** Un mois, une année, ou tout l'historique (« Depuis le début », comme le bilan permanent
+ *  d'Apple Music Replay). */
+export type Period = { kind: "month"; year: number; month: number } | { kind: "year"; year: number } | { kind: "all" };
 
 export interface Ranked {
   key: string;
@@ -61,6 +63,12 @@ export interface Recap {
   discoveries: string[];
   hasEarlierHistory: boolean;
   previousTotalSecs: number;
+  /** Part du temps d'écoute (0 à 1) prise par les 5 artistes préférés : près de 1, très
+   *  fidèle ; bas, curieux (jauge « fidèle ou curieux »). */
+  loyalty: number;
+  /** Première année du graphique quand la période est « depuis le début » (une barre par
+   *  année) ; 0 sinon. */
+  timelineStart: number;
   personality: Personality;
 }
 
@@ -76,19 +84,23 @@ export function isPlay(l: Listen): boolean {
 }
 
 export function periodLabel(p: Period): string {
+  if (p.kind === "all") return "depuis le début";
   return p.kind === "year" ? String(p.year) : `${monthName(p.month)} ${p.year}`;
 }
 
 export function periodRange(p: Period): [Date, Date] {
+  if (p.kind === "all") return [new Date(0), new Date(8.64e15)];
   return p.kind === "year" ? [new Date(p.year, 0, 1), new Date(p.year + 1, 0, 1)] : [new Date(p.year, p.month, 1), new Date(p.year, p.month + 1, 1)];
 }
 
 export function previousPeriod(p: Period): Period {
+  if (p.kind === "all") return p;
   if (p.kind === "year") return { kind: "year", year: p.year - 1 };
   return p.month === 0 ? { kind: "month", year: p.year - 1, month: 11 } : { kind: "month", year: p.year, month: p.month - 1 };
 }
 
 export function nextPeriod(p: Period): Period {
+  if (p.kind === "all") return p;
   if (p.kind === "year") return { kind: "year", year: p.year + 1 };
   return p.month === 11 ? { kind: "month", year: p.year + 1, month: 0 } : { kind: "month", year: p.year, month: p.month + 1 };
 }
@@ -144,7 +156,8 @@ function personalityOf(r: Omit<Recap, "personality">): Personality {
 export function buildRecap(all: Listen[], period: Period): Recap {
   const range = periodRange(period);
   const listens = all.filter((l) => inRange(l, range)).sort((a, b) => a.started - b.started);
-  const previous = all.filter((l) => inRange(l, periodRange(previousPeriod(period))));
+  // « Depuis le début » n'a pas de période précédente à laquelle se comparer.
+  const previous = period.kind === "all" ? [] : all.filter((l) => inRange(l, periodRange(previousPeriod(period))));
   const earlier = all.filter((l) => l.started * 1000 < range[0].getTime());
 
   const plays = listens.filter(isPlay).length;
@@ -156,7 +169,10 @@ export function buildRecap(all: Listen[], period: Period): Recap {
   const topAlbums = rank(listens, albumKey, (l) => ({ label: l.album, sub: l.artist }), "secs");
   const topGenres = rank(listens, (l) => (l.genre?.trim() ? norm(l.genre) : null), (l) => ({ label: l.genre!.trim(), sub: "" }), "secs");
 
-  const days = period.kind === "month" ? new Date(period.year, period.month + 1, 0).getDate() : 12;
+  // Une barre par jour (mois), par mois (année) ou par année (depuis le début).
+  const timelineStart = period.kind === "all" && listens.length ? new Date(listens[0].started * 1000).getFullYear() : 0;
+  const days =
+    period.kind === "month" ? new Date(period.year, period.month + 1, 0).getDate() : period.kind === "year" ? 12 : timelineStart ? new Date().getFullYear() - timelineStart + 1 : 0;
   const timeline = Array.from({ length: days }, () => 0);
   const byHour = Array.from({ length: 24 }, () => 0);
   const byWeekday = Array.from({ length: 7 }, () => 0);
@@ -164,7 +180,8 @@ export function buildRecap(all: Listen[], period: Period): Recap {
   const trackPerDay = new Map<string, { trackId: string; date: Date; plays: number }>();
   for (const l of listens) {
     const d = new Date(l.started * 1000);
-    timeline[period.kind === "month" ? d.getDate() - 1 : d.getMonth()] += l.secs;
+    const slot = period.kind === "month" ? d.getDate() - 1 : period.kind === "year" ? d.getMonth() : d.getFullYear() - timelineStart;
+    if (slot >= 0 && slot < timeline.length) timeline[slot] += l.secs;
     byHour[d.getHours()] += l.secs;
     byWeekday[(d.getDay() + 6) % 7] += l.secs;
     const k = dayKey(d);
@@ -205,10 +222,14 @@ export function buildRecap(all: Listen[], period: Period): Recap {
     discoveries.push(l.artist.trim());
   }
 
+  const totalSecs = listens.reduce((s, l) => s + l.secs, 0);
+  const knownArtistSecs = topArtists.reduce((s, a) => s + a.secs, 0);
+  const loyalty = knownArtistSecs > 0 ? topArtists.slice(0, 5).reduce((s, a) => s + a.secs, 0) / knownArtistSecs : 0;
+
   const base = {
     period,
     label: periodLabel(period),
-    totalSecs: listens.reduce((s, l) => s + l.secs, 0),
+    totalSecs,
     plays,
     trackCount: new Set(listens.map((l) => l.track_id)).size,
     artistCount: topArtists.length,
@@ -228,6 +249,8 @@ export function buildRecap(all: Listen[], period: Period): Recap {
     discoveries: earlier.length ? discoveries : [],
     hasEarlierHistory: earlier.length > 0,
     previousTotalSecs: previous.reduce((s, l) => s + l.secs, 0),
+    loyalty,
+    timelineStart,
   };
   return { ...base, personality: personalityOf(base) };
 }
@@ -246,6 +269,6 @@ export function minutesLabel(secs: number): string {
 
 /** Écart avec la période précédente, en pourcentage arrondi (null sans point de comparaison). */
 export function evolution(r: Recap): number | null {
-  if (r.previousTotalSecs < 60) return null;
+  if (r.period.kind === "all" || r.previousTotalSecs < 60) return null;
   return Math.round(((r.totalSecs - r.previousTotalSecs) / r.previousTotalSecs) * 100);
 }

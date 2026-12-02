@@ -68,10 +68,10 @@ export async function drawRecapCard(recap: Recap, palette: Palette | null, cover
   ctx.textBaseline = "alphabetic";
   ctx.font = `700 40px ${FONT}`;
   ctx.globalAlpha = 0.8;
-  ctx.fillText(recap.period.kind === "year" ? "MON ANNÉE EN MUSIQUE" : "MON MOIS EN MUSIQUE", 90, 150);
+  ctx.fillText(recap.period.kind === "all" ? "TOUTE MON HISTOIRE EN MUSIQUE" : recap.period.kind === "year" ? "MON ANNÉE EN MUSIQUE" : "MON MOIS EN MUSIQUE", 90, 150);
   ctx.globalAlpha = 1;
   ctx.font = `900 120px ${FONT}`;
-  ctx.fillText(recap.period.kind === "year" ? String(recap.period.year) : fit(ctx, recap.label.replace(/^./, (c) => c.toUpperCase()), 900), 86, 280);
+  ctx.fillText(recap.period.kind === "all" ? "Depuis le début" : recap.period.kind === "year" ? String(recap.period.year) : fit(ctx, recap.label.replace(/^./, (c) => c.toUpperCase()), 900), 86, 280);
 
   // Pochette du morceau phare, légèrement inclinée.
   const cover = await loadImage(coverUrl);
