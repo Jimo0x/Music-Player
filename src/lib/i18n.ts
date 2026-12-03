@@ -60,7 +60,7 @@ export function setLocalePref(pref: LocalePref) {
 
 /** Traductions anglaises, par le texte français source. Une chaîne absente d'ici s'affiche en
  * français : jamais bloquant, à compléter écran par écran. */
-const en: Record<string, string> = {
+export const en: Record<string, string> = {
   // Barre latérale
   Rechercher: "Search",
   "Rechercher dans la bibliothèque": "Search the library",
@@ -75,7 +75,6 @@ const en: Record<string, string> = {
   Vocaux: "Voice notes",
   Doublons: "Duplicates",
   Proches: "Friends",
-  "Playlists partagées": "Shared playlists",
   "Nouvelle playlist": "New playlist",
   Playlists: "Playlists",
   Réglages: "Settings",
