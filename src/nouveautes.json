@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.16.3",
+    "date": "2026-12-04",
+    "items": [
+      "Proches : la touche retour du téléphone ferme bien la discussion, au lieu de la laisser affichée.",
+      "Proches : touche n'importe où sur la ligne d'un proche pour ouvrir la discussion, comme dans une messagerie.",
+      "Téléphone : plus de barre de défilement qui traversait la barre du haut ; on fait défiler au doigt."
+    ]
+  },
+  {
     "version": "0.16.2",
     "date": "2026-12-04",
     "items": [
