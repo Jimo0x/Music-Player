@@ -19,11 +19,8 @@ import DamagedFiles from "@/components/DamagedFiles.vue";
 import BackupSection from "@/components/BackupSection.vue";
 import DevicesSection from "@/components/DevicesSection.vue";
 import NotificationsSection from "@/components/NotificationsSection.vue";
- fonction/traduction-fr-en
 import LanguageSection from "@/components/LanguageSection.vue";
-
 import LockScreenSection from "@/components/LockScreenSection.vue";
- main
 import AdminAccess from "@/components/AdminAccess.vue";
 import Icon from "@/components/Icon.vue";
 import LegalDialog from "@/components/LegalDialog.vue";

@@ -7,8 +7,8 @@
 // dans l'interface pendant que la traduction avance écran par écran).
 //
 // Ne couvre, pour l'instant, que les textes écrits dans l'interface (Vue). Les messages
-// d'erreur renvoyés par le moteur Rust restent en français (CLAUDE.md : « erreurs en français
-// pour l'interface ») : les traduire demanderait de leur donner un code plutôt qu'un texte tout
+// d'erreur renvoyés par le moteur Rust restent en français (CONTRIBUTING.md : « le français
+// partout ») : les traduire demanderait de leur donner un code plutôt qu'un texte tout
 // fait, un chantier à part à valider avec le propriétaire avant de s'y lancer.
 
 import { reactive } from "vue";
@@ -72,7 +72,7 @@ const en: Record<string, string> = {
   "Titres aimés": "Liked songs",
   "Mon écoute": "My listening",
   Télécharger: "Download",
-  Vocaux: "Voices",
+  Vocaux: "Voice notes",
   Doublons: "Duplicates",
   Proches: "Friends",
   "Playlists partagées": "Shared playlists",
