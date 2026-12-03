@@ -2,6 +2,7 @@
 //! ne fait que de la coordination : la vraie logique vit dans les modules
 //! `queue`, `library`, `playlists`, `session`, `eq` et `audio`.
 
+use crate::state::Locked;
 use crate::library::{self, Track};
 use crate::lyrics::{self, Lyrics};
 use crate::playlists::Playlist;
@@ -9,7 +10,6 @@ use crate::queue::RepeatMode;
 use crate::session::SessionState;
 use crate::sharing::{self, ImportResult};
 use crate::state::AppState;
-use crate::state::Locked;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -116,14 +116,10 @@ pub fn run_scan(app: &AppHandle, root: &str) -> Result<Vec<Track>, String> {
         Vec::new()
     };
     // Morceaux reçus par partage : hors du dossier de musique, mais dans la bibliothèque.
-    let extras = [
-        crate::sharing::received_dir(&state),
-        crate::sharing::imports_dir(&state.data_dir),
-    ];
-    let tracks =
-        library::scan_library_with_extras(Path::new(root), &extras, &previous, |done, total| {
-            let _ = app.emit("scan-progress", ScanProgress { done, total });
-        });
+    let extras = [crate::sharing::received_dir(&state), crate::sharing::imports_dir(&state.data_dir)];
+    let tracks = library::scan_library_with_extras(Path::new(root), &extras, &previous, |done, total| {
+        let _ = app.emit("scan-progress", ScanProgress { done, total });
+    });
     *state.library.locked() = tracks.clone();
     *state.library_root.locked() = Some(root.to_string());
     let _ = library::save_cache(&state.library_cache_path(), root, &tracks);
@@ -428,22 +424,11 @@ pub fn align_lyrics(app: AppHandle, track_id: String) -> Result<Option<Lyrics>, 
         |fraction| {
             if fraction - last >= 0.02 || fraction >= 1.0 {
                 last = fraction;
-                let _ = app.emit(
-                    "align-progress",
-                    AlignProgress {
-                        track_id: track_id.clone(),
-                        fraction,
-                    },
-                );
+                let _ = app.emit("align-progress", AlignProgress { track_id: track_id.clone(), fraction });
             }
         },
     )?;
-    Ok(Some(lyrics::store_aligned(
-        &track,
-        &state.lyrics_dir(),
-        text,
-        lines,
-    )))
+    Ok(Some(lyrics::store_aligned(&track, &state.lyrics_dir(), text, lines)))
 }
 
 /// Texte proposé d'office dans la recherche manuelle de paroles.
@@ -627,23 +612,13 @@ pub fn save_image(app: AppHandle, png: String, name: String) -> Result<String, S
     let stem: String = name
         .trim_end_matches(".png")
         .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == ' ' {
-                c
-            } else {
-                '-'
-            }
-        })
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == ' ' { c } else { '-' })
         .collect::<String>()
         .trim()
         .chars()
         .take(60)
         .collect();
-    let stem = if stem.is_empty() {
-        "retrospective".to_string()
-    } else {
-        stem
-    };
+    let stem = if stem.is_empty() { "retrospective".to_string() } else { stem };
     let mut path = dir.join(format!("{stem}.png"));
     let mut n = 2;
     while path.exists() {
@@ -658,39 +633,22 @@ pub fn save_image(app: AppHandle, png: String, name: String) -> Result<String, S
 /// `png` (base64) absent : icône d'origine. Renvoie le nombre de raccourcis mis à jour, ou
 /// rien si c'était déjà fait.
 #[tauri::command(async)]
-pub fn sync_app_icon(
-    state: State<'_, AppState>,
-    png: Option<String>,
-    force: Option<bool>,
-) -> Result<Option<usize>, String> {
-    let bytes = png
-        .as_deref()
-        .map(crate::appearance::decode_base64)
-        .transpose()?;
-    crate::shortcut_icon::sync(
-        bytes.as_deref(),
-        &state.app_icon_dir(),
-        force.unwrap_or(false),
-    )
+pub fn sync_app_icon(state: State<'_, AppState>, png: Option<String>, force: Option<bool>) -> Result<Option<usize>, String> {
+    let bytes = png.as_deref().map(crate::appearance::decode_base64).transpose()?;
+    crate::shortcut_icon::sync(bytes.as_deref(), &state.app_icon_dir(), force.unwrap_or(false))
 }
 
 /// « Lire ensuite » : ces pistes passent juste après celle en cours. Si rien n'était prévu,
 /// la lecture démarre sur la première (et la piste lancée est renvoyée).
 #[tauri::command(async)]
-pub fn queue_play_next(
-    state: State<'_, AppState>,
-    track_ids: Vec<String>,
-) -> Result<Option<Track>, String> {
+pub fn queue_play_next(state: State<'_, AppState>, track_ids: Vec<String>) -> Result<Option<Track>, String> {
     let started = state.queue.locked().play_next(&track_ids);
     start_if_needed(&state, started)
 }
 
 /// « Ajouter à la file d'attente » : à la fin de ce qui est prévu.
 #[tauri::command(async)]
-pub fn queue_append(
-    state: State<'_, AppState>,
-    track_ids: Vec<String>,
-) -> Result<Option<Track>, String> {
+pub fn queue_append(state: State<'_, AppState>, track_ids: Vec<String>) -> Result<Option<Track>, String> {
     let started = state.queue.locked().enqueue(&track_ids);
     start_if_needed(&state, started)
 }
@@ -884,8 +842,7 @@ pub fn track_waveform(state: State<'_, AppState>, track_id: String) -> Result<Ve
 #[tauri::command(async)]
 pub fn read_asset(state: State<'_, AppState>, name: String) -> Result<String, String> {
     use base64::Engine;
-    crate::appearance::read(&state.data_dir, &name)
-        .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
+    crate::appearance::read(&state.data_dir, &name).map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 #[tauri::command]
@@ -1003,12 +960,8 @@ pub fn remove_duplicates(
             crate::duplicates::discard,
         );
         if outcome.removed > 0 {
-            playlists
-                .save(&state.playlists_path())
-                .map_err(|e| e.to_string())?;
-            favorites
-                .save(&state.favorites_path())
-                .map_err(|e| e.to_string())?;
+            playlists.save(&state.playlists_path()).map_err(|e| e.to_string())?;
+            favorites.save(&state.favorites_path()).map_err(|e| e.to_string())?;
         }
         (outcome, library.clone())
     };
@@ -1025,14 +978,9 @@ pub fn remove_duplicates(
 #[tauri::command]
 pub fn add_favorites(state: State<AppState>, track_ids: Vec<String>) -> Result<usize, String> {
     let mut store = state.favorites.locked();
-    let added = track_ids
-        .into_iter()
-        .filter(|id| store.track_ids.insert(id.clone()))
-        .count();
+    let added = track_ids.into_iter().filter(|id| store.track_ids.insert(id.clone())).count();
     if added > 0 {
-        store
-            .save(&state.favorites_path())
-            .map_err(|e| e.to_string())?;
+        store.save(&state.favorites_path()).map_err(|e| e.to_string())?;
     }
     Ok(added)
 }
@@ -1051,22 +999,12 @@ pub fn list_favorites(state: State<AppState>) -> Vec<String> {
 /// `sharing::EXTENSION` et le dossier `partages/`, exposés autrement (feuille de partage).
 #[cfg(not(target_os = "android"))]
 fn pick_save_path(app: &AppHandle, suggested_name: &str) -> Option<PathBuf> {
-    pick_save_path_as(
-        app,
-        suggested_name,
-        "Partage Music Player",
-        sharing::EXTENSION,
-    )
+    pick_save_path_as(app, suggested_name, "Partage Music Player", sharing::EXTENSION)
 }
 
 /// Boîte « Enregistrer sous » pour un type de fichier donné (partage, sauvegarde).
 #[cfg(not(target_os = "android"))]
-fn pick_save_path_as(
-    app: &AppHandle,
-    suggested_name: &str,
-    label: &str,
-    ext: &str,
-) -> Option<PathBuf> {
+fn pick_save_path_as(app: &AppHandle, suggested_name: &str, label: &str, ext: &str) -> Option<PathBuf> {
     let (tx, rx) = std::sync::mpsc::channel();
     app.dialog()
         .file()
@@ -1079,12 +1017,7 @@ fn pick_save_path_as(
 }
 
 #[cfg(target_os = "android")]
-fn pick_save_path_as(
-    app: &AppHandle,
-    suggested_name: &str,
-    _label: &str,
-    _ext: &str,
-) -> Option<PathBuf> {
+fn pick_save_path_as(app: &AppHandle, suggested_name: &str, _label: &str, _ext: &str) -> Option<PathBuf> {
     pick_save_path(app, suggested_name)
 }
 
@@ -1122,11 +1055,7 @@ fn bundle_filename(name: &str) -> String {
         .chars()
         .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
         .collect();
-    format!(
-        "{}.{}",
-        safe.trim().chars().take(80).collect::<String>(),
-        sharing::EXTENSION
-    )
+    format!("{}.{}", safe.trim().chars().take(80).collect::<String>(), sharing::EXTENSION)
 }
 
 /// Exporte un morceau dans une archive de partage ; renvoie le chemin créé, ou `None` si
@@ -1170,18 +1099,11 @@ pub fn export_playlist(app: AppHandle, playlist_id: String) -> Result<Option<Str
 const PARCEL_PIECE_MAX: u32 = 1024 * 1024;
 
 fn parcel_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
-    let ok = !name.is_empty()
-        && name.len() <= 80
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
-        && !name.contains("..");
+    let ok = !name.is_empty() && name.len() <= 80 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') && !name.contains("..");
     if !ok {
         return Err("Nom de colis invalide.".into());
     }
-    Ok(share_temp_dir(app)
-        .ok_or("Dossier temporaire indisponible.")?
-        .join(name))
+    Ok(share_temp_dir(app).ok_or("Dossier temporaire indisponible.")?.join(name))
 }
 
 #[derive(Serialize)]
@@ -1194,11 +1116,7 @@ pub struct ParcelFile {
 #[tauri::command(async)]
 pub fn parcel_prepare(app: AppHandle, track_id: String) -> Result<ParcelFile, String> {
     let state = app.state::<AppState>();
-    let name = format!(
-        "colis-{}.{}",
-        uuid::Uuid::new_v4().simple(),
-        sharing::EXTENSION
-    );
+    let name = format!("colis-{}.{}", uuid::Uuid::new_v4().simple(), sharing::EXTENSION);
     let path = parcel_path(&app, &name)?;
     sharing::export_track(&state, &path, &track_id)?;
     let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
@@ -1211,39 +1129,23 @@ pub fn parcel_read(app: AppHandle, name: String, offset: u64, len: u32) -> Resul
     use base64::Engine as _;
     use std::io::{Read as _, Seek as _};
     let mut file = std::fs::File::open(parcel_path(&app, &name)?).map_err(|e| e.to_string())?;
-    file.seek(std::io::SeekFrom::Start(offset))
-        .map_err(|e| e.to_string())?;
+    file.seek(std::io::SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
     let mut buf = Vec::with_capacity(len.min(PARCEL_PIECE_MAX) as usize);
-    file.take(u64::from(len.min(PARCEL_PIECE_MAX)))
-        .read_to_end(&mut buf)
-        .map_err(|e| e.to_string())?;
+    file.take(u64::from(len.min(PARCEL_PIECE_MAX))).read_to_end(&mut buf).map_err(|e| e.to_string())?;
     Ok(base64::engine::general_purpose::STANDARD.encode(buf))
 }
 
 /// Écrit un morceau reçu (base64) à la suite du colis (ou au début, `append` faux).
 #[tauri::command(async)]
-pub fn parcel_write(
-    app: AppHandle,
-    name: String,
-    data: String,
-    append: bool,
-) -> Result<u64, String> {
+pub fn parcel_write(app: AppHandle, name: String, data: String, append: bool) -> Result<u64, String> {
     use base64::Engine as _;
     use std::io::Write as _;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data.as_bytes())
-        .map_err(|_| "Morceau de colis illisible.".to_string())?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "Morceau de colis illisible.".to_string())?;
     if bytes.len() > PARCEL_PIECE_MAX as usize {
         return Err("Morceau de colis trop gros.".into());
     }
     let path = parcel_path(&app, &name)?;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .append(append)
-        .truncate(!append)
-        .open(&path)
-        .map_err(|e| e.to_string())?;
+    let mut file = std::fs::OpenOptions::new().create(true).write(true).append(append).truncate(!append).open(&path).map_err(|e| e.to_string())?;
     file.write_all(&bytes).map_err(|e| e.to_string())?;
     if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > crate::transfer::MAX_SIZE {
         let _ = std::fs::remove_file(&path);
@@ -1283,14 +1185,9 @@ const BACKUP_MAX: u64 = 30 * 1024 * 1024;
 /// Android : dans le cache, partagée ensuite par la feuille de partage. `None` : annulé.
 #[tauri::command(async)]
 pub fn save_backup(app: AppHandle, json: String, name: String) -> Result<Option<String>, String> {
-    serde_json::from_str::<serde_json::Value>(&json)
-        .map_err(|_| "Sauvegarde invalide.".to_string())?;
-    let file = bundle_filename(&name).replace(
-        &format!(".{}", sharing::EXTENSION),
-        &format!(".{BACKUP_EXTENSION}"),
-    );
-    let Some(dest) = pick_save_path_as(&app, &file, "Sauvegarde Music Player", BACKUP_EXTENSION)
-    else {
+    serde_json::from_str::<serde_json::Value>(&json).map_err(|_| "Sauvegarde invalide.".to_string())?;
+    let file = bundle_filename(&name).replace(&format!(".{}", sharing::EXTENSION), &format!(".{BACKUP_EXTENSION}"));
+    let Some(dest) = pick_save_path_as(&app, &file, "Sauvegarde Music Player", BACKUP_EXTENSION) else {
         return Ok(None);
     };
     std::fs::write(&dest, json).map_err(|e| e.to_string())?;
@@ -1307,8 +1204,7 @@ fn valid_theme_pack(json: &str) -> Result<(), String> {
     if json.len() > THEME_PACK_MAX {
         return Err("Thème trop volumineux (60 Mo au plus).".into());
     }
-    let value: serde_json::Value =
-        serde_json::from_str(json).map_err(|_| "Thème invalide.".to_string())?;
+    let value: serde_json::Value = serde_json::from_str(json).map_err(|_| "Thème invalide.".to_string())?;
     if value.get("format").and_then(|f| f.as_str()) != Some("music-player-theme-pack") {
         return Err("Ce fichier n'est pas un thème Music Player.".into());
     }
@@ -1318,18 +1214,10 @@ fn valid_theme_pack(json: &str) -> Result<(), String> {
 /// Écrit un paquet de thème préparé par l'interface ; ordinateur : « Enregistrer sous »,
 /// Android : dans le cache, partagé ensuite par la feuille de partage. `None` : annulé.
 #[tauri::command(async)]
-pub fn save_theme_pack(
-    app: AppHandle,
-    json: String,
-    name: String,
-) -> Result<Option<String>, String> {
+pub fn save_theme_pack(app: AppHandle, json: String, name: String) -> Result<Option<String>, String> {
     valid_theme_pack(&json)?;
-    let file = bundle_filename(&name).replace(
-        &format!(".{}", sharing::EXTENSION),
-        &format!(".{THEME_PACK_EXTENSION}"),
-    );
-    let Some(dest) = pick_save_path_as(&app, &file, "Thème Music Player", THEME_PACK_EXTENSION)
-    else {
+    let file = bundle_filename(&name).replace(&format!(".{}", sharing::EXTENSION), &format!(".{THEME_PACK_EXTENSION}"));
+    let Some(dest) = pick_save_path_as(&app, &file, "Thème Music Player", THEME_PACK_EXTENSION) else {
         return Ok(None);
     };
     std::fs::write(&dest, json).map_err(|e| e.to_string())?;
@@ -1346,17 +1234,7 @@ pub fn share_image(app: AppHandle, png: String, name: String) -> Result<String, 
         return Err("Image invalide.".into());
     }
     let dir = share_temp_dir(&app).ok_or("Dossier temporaire indisponible.")?;
-    let stem: String = name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == ' ' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .take(80)
-        .collect();
+    let stem: String = name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == ' ' { c } else { '-' }).take(80).collect();
     let path = dir.join(format!("{}.png", stem.trim()));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().to_string())
@@ -1377,10 +1255,7 @@ pub fn read_backup(path: String) -> Result<String, String> {
 /// Ajoute à l'historique d'écoute les écoutes d'une sauvegarde qui n'y sont pas déjà ;
 /// renvoie le nombre ajouté.
 #[tauri::command(async)]
-pub fn import_listens(
-    state: State<'_, AppState>,
-    listens: Vec<crate::listening::Listen>,
-) -> Result<usize, String> {
+pub fn import_listens(state: State<'_, AppState>, listens: Vec<crate::listening::Listen>) -> Result<usize, String> {
     crate::listening::merge(&state.data_dir, listens)
 }
 
@@ -1418,8 +1293,7 @@ pub fn pick_share_file(app: AppHandle) -> Option<String> {
 /// Rend l'appareil visible des voisins sous ce nom (relancé si le nom change).
 #[tauri::command(async)]
 pub fn nearby_start(app: AppHandle, name: String, code: Option<String>) -> Result<(), String> {
-    let code = code
-        .filter(|c| c.len() == 9 && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-'));
+    let code = code.filter(|c| c.len() == 9 && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-'));
     crate::nearby::start(&app, &name, code.as_deref())
 }
 
@@ -1450,21 +1324,12 @@ fn report(app: &AppHandle, id: &str) -> impl FnMut(&'static str, u64, u64) + Sen
     let app = app.clone();
     let id = id.to_string();
     move |stage, done, total| {
-        crate::transfer::emit(
-            &app,
-            crate::transfer::Progress::new(&id, stage, done, total),
-        )
+        crate::transfer::emit(&app, crate::transfer::Progress::new(&id, stage, done, total))
     }
 }
 
 /// Avancement d'une partie d'un envoi par cycles : « Partie 2 sur 5 » accompagne chaque étape.
-fn report_part(
-    app: &AppHandle,
-    id: &str,
-    part: usize,
-    parts: usize,
-    tracks: (usize, usize),
-) -> impl FnMut(&'static str, u64, u64) + Send + 'static {
+fn report_part(app: &AppHandle, id: &str, part: usize, parts: usize, tracks: (usize, usize)) -> impl FnMut(&'static str, u64, u64) + Send + 'static {
     let app = app.clone();
     let id = id.to_string();
     move |stage, done, total| {
@@ -1487,19 +1352,9 @@ fn report_part(
 const RESUME_WINDOW: Duration = Duration::from_secs(30 * 60);
 
 /// Message de reprise montré pendant l'attente, des deux côtés.
-fn resume_report(
-    app: &AppHandle,
-    id: &str,
-    part: usize,
-    parts: usize,
-    tracks: (usize, usize),
-    waiting_for: &str,
-) {
+fn resume_report(app: &AppHandle, id: &str, part: usize, parts: usize, tracks: (usize, usize), waiting_for: &str) {
     let mut p = crate::transfer::Progress::new(id, "reprise", 0, 0);
-    p.message = Some(format!(
-        "Partie {} sur {parts} : connexion coupée, en attente {waiting_for} (30 minutes au plus)…",
-        part + 1
-    ));
+    p.message = Some(format!("Partie {} sur {parts} : connexion coupée, en attente {waiting_for} (30 minutes au plus)…", part + 1));
     p.part = u32::try_from(part + 1).ok();
     p.parts = u32::try_from(parts).ok();
     p.tracks_done = Some(tracks.0 as u64);
@@ -1510,11 +1365,7 @@ fn resume_report(
 fn finish_report(app: &AppHandle, id: &str, result: &Result<(), String>) {
     let mut p = crate::transfer::Progress::new(id, "fini", 0, 0);
     if let Err(e) = result {
-        p.stage = if e.contains("refusé") {
-            "refuse"
-        } else {
-            "erreur"
-        };
+        p.stage = if e.contains("refusé") { "refuse" } else { "erreur" };
         p.message = Some(e.clone());
     }
     crate::transfer::emit(app, p);
@@ -1536,13 +1387,7 @@ pub fn nearby_send(
     }
     let cancel = crate::transfer::cancel_flag(&transfer_id);
     let result = crate::transfer::prepare(&app, &item, &from).and_then(|(path, offer)| {
-        let sent = crate::nearby::send_to(
-            &peer.addresses,
-            &path,
-            &offer,
-            &cancel,
-            report(&app, &transfer_id),
-        );
+        let sent = crate::nearby::send_to(&peer.addresses, &path, &offer, &cancel, report(&app, &transfer_id));
         let _ = std::fs::remove_file(&path);
         sent
     });
@@ -1623,11 +1468,7 @@ fn remote_send_parts(
     let code = pending.code.clone();
     let text = code.text();
     let cancel = crate::transfer::cancel_flag(&transfer_id);
-    let from: String = if from.trim().is_empty() {
-        "Music Player".into()
-    } else {
-        from.trim().chars().take(40).collect()
-    };
+    let from: String = if from.trim().is_empty() { "Music Player".into() } else { from.trim().chars().take(40).collect() };
     let group = uuid::Uuid::new_v4().simple().to_string();
     let count = parts.len();
     let tracks: usize = parts.iter().map(Vec::len).sum();
@@ -1638,11 +1479,7 @@ fn remote_send_parts(
                 crate::transfer::cancelled(&cancel)?;
                 let path = dir.join(format!("{group}-{i}.{}", sharing::EXTENSION));
                 let prepared = sharing::export_playlist_part(&path, &name, theme.clone(), part)
-                    .and_then(|()| {
-                        std::fs::metadata(&path)
-                            .map(|m| m.len())
-                            .map_err(|e| e.to_string())
-                    });
+                    .and_then(|()| std::fs::metadata(&path).map(|m| m.len()).map_err(|e| e.to_string()));
                 let size = match prepared {
                     Ok(size) => size,
                     Err(e) => {
@@ -1670,51 +1507,24 @@ fn remote_send_parts(
                         Some(p) => Ok(p),
                         None => crate::remote::rejoin_send(&relay, &code, &cancel),
                     };
-                    let sent = link.and_then(|p| {
-                        p.finish(
-                            &relay,
-                            &path,
-                            &offer,
-                            &cancel,
-                            report_part(&app, &transfer_id, i, count, (done_tracks, tracks)),
-                        )
-                    });
+                    let sent = link.and_then(|p| p.finish(&relay, &path, &offer, &cancel, report_part(&app, &transfer_id, i, count, (done_tracks, tracks))));
                     match sent {
                         Ok(()) => break Ok(()),
                         // Première partie : le destinataire n'a encore rien reçu, rien à reprendre
                         // (attente et nouveaux essais habituels de l'envoi).
-                        Err(e)
-                            if i == 0
-                                || crate::transfer::cancelled(&cancel).is_err()
-                                || e.contains("refus") =>
-                        {
-                            break Err(e)
-                        }
+                        Err(e) if i == 0 || crate::transfer::cancelled(&cancel).is_err() || e.contains("refus") => break Err(e),
                         Err(e) => {
                             let since = *cut_since.get_or_insert_with(std::time::Instant::now);
                             if since.elapsed() >= RESUME_WINDOW {
                                 break Err(e);
                             }
-                            resume_report(
-                                &app,
-                                &transfer_id,
-                                i,
-                                count,
-                                (done_tracks, tracks),
-                                "du destinataire",
-                            );
+                            resume_report(&app, &transfer_id, i, count, (done_tracks, tracks), "du destinataire");
                             crate::transfer::pause(Duration::from_secs(5), &cancel)?;
                         }
                     }
                 };
                 let _ = std::fs::remove_file(&path);
-                sent.map_err(|e| {
-                    if i > 0 {
-                        format!("Partie {} sur {count} non envoyée : {e}", i + 1)
-                    } else {
-                        e
-                    }
-                })?;
+                sent.map_err(|e| if i > 0 { format!("Partie {} sur {count} non envoyée : {e}", i + 1) } else { e })?;
                 if i + 1 < count {
                     crate::transfer::pause(Duration::from_secs(3), &cancel)?;
                 }
@@ -1741,11 +1551,7 @@ pub fn remote_receive(
     let cancel = crate::transfer::cancel_flag(&transfer_id);
     let result = receive_all(&app, &relay, &code, &dest, &cancel, &transfer_id);
     let _ = std::fs::remove_file(&dest);
-    finish_report(
-        &app,
-        &transfer_id,
-        &result.as_ref().map(|_| ()).map_err(Clone::clone),
-    );
+    finish_report(&app, &transfer_id, &result.as_ref().map(|_| ()).map_err(Clone::clone));
     result
 }
 
@@ -1762,14 +1568,11 @@ fn receive_all(
     transfer_id: &str,
 ) -> Result<ImportResult, String> {
     let resume_file = share_temp_dir(app).map(|d| d.join(RESUME_FILE));
-    let resumed = resume_file
-        .as_deref()
-        .and_then(|f| PartsResume::load(f, code));
+    let resumed = resume_file.as_deref().and_then(|f| PartsResume::load(f, code));
     let (mut total, parts, start, tracks_total) = match resumed {
         Some(r) => (r.total, r.parts, r.next, r.tracks_total),
         None => {
-            let first =
-                crate::remote::receive(relay, code, dest, cancel, report(app, transfer_id))?;
+            let first = crate::remote::receive(relay, code, dest, cancel, report(app, transfer_id))?;
             let parts = first.parts;
             let total = crate::transfer::import_received_into(app, dest, None, parts <= 1)?;
             if parts <= 1 {
@@ -1784,15 +1587,7 @@ fn receive_all(
         let tracks = (total.track_ids.len(), tracks_total);
         let mut cut_since: Option<std::time::Instant> = None;
         let received = loop {
-            let got = crate::remote::receive_part(
-                relay,
-                code,
-                dest,
-                cancel,
-                true,
-                report_part(app, transfer_id, k, parts, tracks),
-            )
-            .and_then(|offer| {
+            let got = crate::remote::receive_part(relay, code, dest, cancel, true, report_part(app, transfer_id, k, parts, tracks)).and_then(|offer| {
                 if offer.kind != "playlist" || offer.parts != parts || offer.part != k {
                     return Err(UNEXPECTED.into());
                 }
@@ -1800,9 +1595,7 @@ fn receive_all(
             });
             match got {
                 Ok(()) => break Ok(()),
-                Err(e) if e == UNEXPECTED || crate::transfer::cancelled(cancel).is_err() => {
-                    break Err(e)
-                }
+                Err(e) if e == UNEXPECTED || crate::transfer::cancelled(cancel).is_err() => break Err(e),
                 Err(e) => {
                     let since = *cut_since.get_or_insert_with(std::time::Instant::now);
                     if since.elapsed() >= RESUME_WINDOW {
@@ -1813,15 +1606,7 @@ fn receive_all(
                 }
             }
         };
-        let imported = received.and_then(|()| {
-            crate::transfer::import_received_part(
-                app,
-                dest,
-                into.as_deref(),
-                false,
-                &total.track_ids,
-            )
-        });
+        let imported = received.and_then(|()| crate::transfer::import_received_part(app, dest, into.as_deref(), false, &total.track_ids));
         match imported {
             Ok(part) => {
                 total.added_tracks += part.added_tracks;
@@ -1889,24 +1674,15 @@ struct PartsResume {
 impl PartsResume {
     fn fingerprint(code: &crate::remote::Code) -> String {
         use sha2::Digest;
-        let digest =
-            sha2::Sha256::digest(format!("music-player/reprise/{}", code.text()).as_bytes());
+        let digest = sha2::Sha256::digest(format!("music-player/reprise/{}", code.text()).as_bytes());
         digest.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     fn now() -> u64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
     }
 
-    fn save(
-        file: &Path,
-        code: &crate::remote::Code,
-        (parts, next, tracks): (usize, usize, usize),
-        total: &ImportResult,
-    ) {
+    fn save(file: &Path, code: &crate::remote::Code, (parts, next, tracks): (usize, usize, usize), total: &ImportResult) {
         let state = PartsResume {
             code: Self::fingerprint(code),
             parts,
@@ -1930,25 +1706,21 @@ impl PartsResume {
     fn load(file: &Path, code: &crate::remote::Code) -> Option<ResumePoint> {
         let state: PartsResume = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
         let fresh = Self::now().saturating_sub(state.at) < RESUME_MAX_AGE.as_secs();
-        (state.code == Self::fingerprint(code)
-            && fresh
-            && state.next > 0
-            && state.next < state.parts)
-            .then(|| ResumePoint {
-                parts: state.parts,
-                next: state.next,
-                tracks_total: state.tracks,
-                total: ImportResult {
-                    name: state.name,
-                    kind: "playlist".into(),
-                    added_tracks: state.added,
-                    skipped_tracks: state.skipped,
-                    playlist_id: state.playlist_id,
-                    track_ids: state.track_ids,
-                    merged_tracks: state.merged,
-                    duplicate_tracks: state.duplicates,
-                },
-            })
+        (state.code == Self::fingerprint(code) && fresh && state.next > 0 && state.next < state.parts).then(|| ResumePoint {
+            parts: state.parts,
+            next: state.next,
+            tracks_total: state.tracks,
+            total: ImportResult {
+                name: state.name,
+                kind: "playlist".into(),
+                added_tracks: state.added,
+                skipped_tracks: state.skipped,
+                playlist_id: state.playlist_id,
+                track_ids: state.track_ids,
+                merged_tracks: state.merged,
+                duplicate_tracks: state.duplicates,
+            },
+        })
     }
 }
 
@@ -2001,10 +1773,7 @@ pub struct OutputDevices {
 
 #[tauri::command(async)]
 pub fn list_output_devices() -> OutputDevices {
-    OutputDevices {
-        devices: crate::audio::output_devices(),
-        chosen: crate::audio::output_choice(),
-    }
+    OutputDevices { devices: crate::audio::output_devices(), chosen: crate::audio::output_choice() }
 }
 
 /// Change de sortie audio (le morceau reprend au même endroit) et la retient.
@@ -2037,10 +1806,7 @@ pub fn get_immersive(state: State<AppState>) -> crate::immersive::ImmersiveProfi
 
 /// Réglages globaux (ceux de toutes les écoutes hors playlist qui a sa propre ambiance).
 #[tauri::command]
-pub fn set_immersive(
-    state: State<AppState>,
-    settings: crate::immersive::ImmersiveSettings,
-) -> crate::immersive::ImmersiveProfiles {
+pub fn set_immersive(state: State<AppState>, settings: crate::immersive::ImmersiveSettings) -> crate::immersive::ImmersiveProfiles {
     state.immersive.locked().global = settings.sanitized();
     publish_immersive(&state)
 }
@@ -2073,10 +1839,7 @@ pub fn set_playlist_immersive(
 
 /// Playlist d'où vient la lecture lancée (`None` : ailleurs que dans une playlist).
 #[tauri::command]
-pub fn set_immersive_context(
-    state: State<AppState>,
-    playlist_id: Option<String>,
-) -> crate::immersive::ImmersiveProfiles {
+pub fn set_immersive_context(state: State<AppState>, playlist_id: Option<String>) -> crate::immersive::ImmersiveProfiles {
     state.immersive.locked().context = playlist_id.filter(|id| !id.trim().is_empty());
     publish_immersive(&state)
 }
@@ -2195,10 +1958,7 @@ pub fn restore_state(state: &AppState, data_dir: &Path) -> Option<String> {
     *state.eq_gains.locked() = session.eq_gains;
     crate::immersive::publish(session.immersive.effective());
     *state.immersive.locked() = session.immersive.clone();
-    crate::audio::set_output_choice(
-        session.output_device.clone(),
-        session.output_device.is_some(),
-    );
+    crate::audio::set_output_choice(session.output_device.clone(), session.output_device.is_some());
 
     if let Some(root) = &session.library_root {
         let cached = library::load_cache(&state.library_cache_path(), root).unwrap_or_default();
@@ -2242,47 +2002,28 @@ mod resume_tests {
     fn a_cut_reception_resumes_at_the_missing_part_with_the_same_code() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("reprise.json");
-        let code = Code {
-            room: "123456".into(),
-            words: "lune-sable".into(),
-        };
+        let code = Code { room: "123456".into(), words: "lune-sable".into() };
         // Coupure pendant la partie 3 sur 29 (parties 1 et 2 reçues : 80 morceaux).
         PartsResume::save(&file, &code, (29, 2, 1160), &received(80));
         let point = PartsResume::load(&file, &code).expect("reprise");
         assert_eq!((point.parts, point.next, point.tracks_total), (29, 2, 1160));
         assert_eq!(point.total.track_ids.len(), 80);
         assert_eq!(point.total.playlist_id.as_deref(), Some("pl"));
-        assert_eq!(
-            (point.total.merged_tracks, point.total.duplicate_tracks),
-            (1, 2)
-        );
+        assert_eq!((point.total.merged_tracks, point.total.duplicate_tracks), (1, 2));
         // Le code n'est pas enregistré en clair.
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(!text.contains("lune-sable") && !text.contains("123456"));
         // Un autre code ne reprend rien.
-        assert!(PartsResume::load(
-            &file,
-            &Code {
-                room: "123456".into(),
-                words: "autre-mot".into()
-            }
-        )
-        .is_none());
+        assert!(PartsResume::load(&file, &Code { room: "123456".into(), words: "autre-mot".into() }).is_none());
     }
 
     #[test]
     fn a_finished_or_stale_reception_is_not_resumed() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("reprise.json");
-        let code = Code {
-            room: "123456".into(),
-            words: "lune-sable".into(),
-        };
+        let code = Code { room: "123456".into(), words: "lune-sable".into() };
         PartsResume::save(&file, &code, (3, 3, 100), &received(100));
-        assert!(
-            PartsResume::load(&file, &code).is_none(),
-            "toutes les parties reçues"
-        );
+        assert!(PartsResume::load(&file, &code).is_none(), "toutes les parties reçues");
         PartsResume::save(&file, &code, (3, 1, 100), &received(40));
         let text = std::fs::read_to_string(&file).unwrap();
         let stale = text.replacen("\"at\":", "\"at\":1,\"_\":", 1);

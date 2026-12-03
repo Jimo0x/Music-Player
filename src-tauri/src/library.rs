@@ -163,36 +163,12 @@ fn read_track_with_folder_cover(path: &Path, folder_has_cover: bool) -> Option<T
 
 /// Mots qui, entre parenthèses ou crochets, ne disent rien du morceau (« Official Video »…).
 const VIDEO_NOISE: &[&str] = &[
-    "official",
-    "officiel",
-    "officielle",
-    "lyrics",
-    "lyric",
-    "paroles",
-    "audio",
-    "video",
-    "vidéo",
-    "clip",
-    "visualizer",
-    "visualiser",
-    "4k",
-    "hd",
-    "hq",
-    "8d",
-    "remaster",
-    "remastered",
-    "mv",
-    "explicit",
-    "color coded",
+    "official", "officiel", "officielle", "lyrics", "lyric", "paroles", "audio", "video", "vidéo", "clip", "visualizer",
+    "visualiser", "4k", "hd", "hq", "8d", "remaster", "remastered", "mv", "explicit", "color coded",
 ];
 
 fn same_text(a: &str, b: &str) -> bool {
-    let n = |s: &str| {
-        s.split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase()
-    };
+    let n = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     n(a) == n(b)
 }
 
@@ -211,8 +187,7 @@ fn strip_video_noise(title: &str) -> String {
         let after = &rest[start..];
         match after.find(close) {
             Some(end) => {
-                let inside =
-                    after[after.chars().next().map_or(1, char::len_utf8)..end].to_lowercase();
+                let inside = after[after.chars().next().map_or(1, char::len_utf8)..end].to_lowercase();
                 if !VIDEO_NOISE.iter().any(|w| inside.contains(w)) {
                     out.push_str(&after[..end + close.len_utf8()]);
                 }
@@ -235,11 +210,7 @@ fn strip_video_noise(title: &str) -> String {
         .chars()
         .filter(|c| c.is_alphanumeric() || c.is_whitespace() || "-–—'’&.,!?:+/()[]".contains(*c))
         .collect();
-    kept.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim_matches(|c: char| c == '-' || c == '–' || c.is_whitespace())
-        .to_string()
+    kept.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches(|c: char| c == '-' || c == '–' || c.is_whitespace()).to_string()
 }
 
 /// Morceau tiré d'une vidéo (artiste inconnu, ou artiste et album qui reprennent le titre de la
@@ -257,15 +228,9 @@ pub fn tidy_video_title(track: &mut Track) {
     if cleaned.is_empty() {
         return;
     }
-    let split = [" - ", " – ", " — ", " | "]
-        .iter()
-        .find_map(|sep| cleaned.split_once(sep));
+    let split = [" - ", " – ", " — ", " | "].iter().find_map(|sep| cleaned.split_once(sep));
     match split {
-        Some((artist, title))
-            if !artist.trim().is_empty()
-                && !title.trim().is_empty()
-                && artist.chars().count() <= 60 =>
-        {
+        Some((artist, title)) if !artist.trim().is_empty() && !title.trim().is_empty() && artist.chars().count() <= 60 => {
             track.artist = artist.trim().to_string();
             track.title = title.trim().to_string();
         }
@@ -542,20 +507,12 @@ pub fn scan_library_with_extras(
     on_progress: impl Fn(usize, usize) + Sync,
 ) -> Vec<Track> {
     let mut roots = scan_roots(root);
-    let more: Vec<PathBuf> = extras
-        .iter()
-        .filter(|d| d.is_dir() && !roots.iter().any(|r| d.starts_with(r)))
-        .cloned()
-        .collect();
+    let more: Vec<PathBuf> = extras.iter().filter(|d| d.is_dir() && !roots.iter().any(|r| d.starts_with(r))).cloned().collect();
     roots.extend(more);
     scan_folders(&roots, previous, on_progress)
 }
 
-fn scan_folders(
-    roots: &[PathBuf],
-    previous: &[Track],
-    on_progress: impl Fn(usize, usize) + Sync,
-) -> Vec<Track> {
+fn scan_folders(roots: &[PathBuf], previous: &[Track], on_progress: impl Fn(usize, usize) + Sync) -> Vec<Track> {
     let known: HashMap<&str, &Track> = previous.iter().map(|t| (t.path.as_str(), t)).collect();
     let mut audio_files = Vec::new();
     let mut images_by_dir: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
@@ -609,10 +566,7 @@ fn scan_folders(
                 Some(t) => Some((*t).clone()),
                 // Fichier piégé qui fait paniquer un lecteur d'étiquettes : signalé abîmé, au
                 // lieu de faire tomber tout le scan (qui restait alors bloqué à l'écran).
-                None => std::panic::catch_unwind(|| {
-                    read_track_with_folder_cover(path, folder_has_cover)
-                })
-                .unwrap_or_else(|_| {
+                None => std::panic::catch_unwind(|| read_track_with_folder_cover(path, folder_has_cover)).unwrap_or_else(|_| {
                     let mut track = track_from_probe(path);
                     track.damage = Some("Fichier abîmé ou format non reconnu".into());
                     Some(track)
@@ -764,26 +718,34 @@ pub fn backfill_cover(track: &Track) -> Result<(), String> {
     let thumbnail = best_cover_match(track, &results).ok_or_else(|| {
         "Aucun résultat ne correspond assez à ce morceau (titre, artiste, durée).".to_string()
     })?;
-    let bytes = fetch_thumbnail(&thumbnail)?;
+    // maxresdefault (1280×720) n'a pas de bandes noires mais n'existe pas toujours : secours hqdefault.
+    let bytes = fetch_thumbnail(&thumbnail.replace("/hqdefault.", "/maxresdefault."))
+        .or_else(|_| fetch_thumbnail(&thumbnail))?;
     let bytes = square_crop_jpeg(&bytes).unwrap_or(bytes);
     embed_cover(Path::new(&track.path), &bytes)
 }
 
-/// Recadre une vignette YouTube (`hqdefault.jpg`, 480×360 soit 4:3) en carré par découpe centrée,
-/// pour ne pas embarquer les bandes noires d'une vidéo 16:9 telle quelle dans la pochette.
+/// Recadre une vignette YouTube en carré : retire d'abord les bandes noires du haut et du bas
+/// (`hqdefault.jpg` = 480×360 dont 45 px de noir de chaque côté), puis découpe le carré centré.
 /// Renvoie `None` (pochette non recadrée, mais toujours embarquée) si l'image n'est pas un JPEG
 /// décodable : un recadrage raté ne doit pas faire échouer toute la recherche de pochette.
 fn square_crop_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
     use image::{imageops::FilterType, ImageFormat};
 
     let image = image::load_from_memory_with_format(bytes, ImageFormat::Jpeg).ok()?;
-    let (width, height) = (image.width(), image.height());
-    let side = width.min(height);
-    if side == 0 {
+    let rgb = image.to_rgb8();
+    let (width, height) = rgb.dimensions();
+    let is_black = |y: u32| (0..width).all(|x| rgb.get_pixel(x, y).0.iter().all(|&c| c < 24));
+    let top = (0..height).take_while(|&y| is_black(y)).count() as u32;
+    // Image entièrement noire : rien à recadrer de façon utile.
+    if top == height {
         return None;
     }
+    let bottom = (0..height).rev().take_while(|&y| is_black(y)).count() as u32;
+    let useful = height - top - bottom;
+    let side = width.min(useful);
     let x = (width - side) / 2;
-    let y = (height - side) / 2;
+    let y = top + (useful - side) / 2;
     let cropped = image.crop_imm(x, y, side, side);
     // Les vignettes YouTube ne dépassent jamais 480px de côté : pas besoin d'agrandir, seulement
     // de garder une taille raisonnable pour l'étiquette.
@@ -912,16 +874,9 @@ mod video_title_tests {
 
     #[test]
     fn splits_an_untagged_video_title() {
-        let mut t = track(
-            "Lomepal - Trop beau (lyrics video)",
-            UNKNOWN_ARTIST,
-            UNKNOWN_ALBUM,
-        );
+        let mut t = track("Lomepal - Trop beau (lyrics video)", UNKNOWN_ARTIST, UNKNOWN_ALBUM);
         tidy_video_title(&mut t);
-        assert_eq!(
-            (t.artist.as_str(), t.title.as_str()),
-            ("Lomepal", "Trop beau")
-        );
+        assert_eq!((t.artist.as_str(), t.title.as_str()), ("Lomepal", "Trop beau"));
         assert_eq!(t.album_artist, "Lomepal");
     }
 
@@ -930,45 +885,28 @@ mod video_title_tests {
         let raw = "Season 25 - SHOTTA'S (8D Audio) 🎧 \"I'm in need of you\"";
         let mut t = track(raw, raw, raw);
         tidy_video_title(&mut t);
-        assert_eq!(
-            (t.artist.as_str(), t.title.as_str(), t.album.as_str()),
-            ("Season 25", "SHOTTA'S", UNKNOWN_ALBUM)
-        );
+        assert_eq!((t.artist.as_str(), t.title.as_str(), t.album.as_str()), ("Season 25", "SHOTTA'S", UNKNOWN_ALBUM));
     }
 
     #[test]
     fn keeps_versions_and_good_tags() {
-        let mut slowed = track(
-            "Shotta's (SLOWED + REVERB) [Official Video]",
-            UNKNOWN_ARTIST,
-            UNKNOWN_ALBUM,
-        );
+        let mut slowed = track("Shotta's (SLOWED + REVERB) [Official Video]", UNKNOWN_ARTIST, UNKNOWN_ALBUM);
         tidy_video_title(&mut slowed);
         assert_eq!(slowed.title, "Shotta's (SLOWED + REVERB)");
         // Single : l'album porte le nom du morceau, les étiquettes sont bonnes.
         let mut single = track("Skyfall", "Adele", "Skyfall");
         tidy_video_title(&mut single);
-        assert_eq!(
-            (
-                single.artist.as_str(),
-                single.title.as_str(),
-                single.album.as_str()
-            ),
-            ("Adele", "Skyfall", "Skyfall")
-        );
+        assert_eq!((single.artist.as_str(), single.title.as_str(), single.album.as_str()), ("Adele", "Skyfall", "Skyfall"));
         let mut tagged = track("Trop beau (Official Video)", "Lomepal", "Jeannine");
         tidy_video_title(&mut tagged);
-        assert_eq!(
-            tagged.title, "Trop beau (Official Video)",
-            "étiquettes propres jamais touchées"
-        );
+        assert_eq!(tagged.title, "Trop beau (Official Video)", "étiquettes propres jamais touchées");
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::state::Locked;
+    use super::*;
     use std::fs;
     use std::io::Write;
 
@@ -1233,6 +1171,27 @@ mod tests {
         let decoded =
             image::load_from_memory_with_format(&cropped, image::ImageFormat::Jpeg).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (6, 6));
+    }
+
+    #[test]
+    fn square_crop_removes_letterbox_bars_first() {
+        // 40x30 (4:3) : 5 px de noir en haut et en bas, 20 de couleur au milieu → carré de 20.
+        let mut image = image::RgbImage::from_pixel(40, 30, image::Rgb([0, 0, 0]));
+        for y in 5..25 {
+            for x in 0..40 {
+                image.put_pixel(x, y, image::Rgb([200, 50, 120]));
+            }
+        }
+        let mut jpeg = Vec::new();
+        image::DynamicImage::ImageRgb8(image)
+            .write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .unwrap();
+        let cropped = square_crop_jpeg(&jpeg).unwrap();
+        let decoded =
+            image::load_from_memory_with_format(&cropped, image::ImageFormat::Jpeg).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (20, 20));
+        let center = decoded.to_rgb8().get_pixel(10, 0).0;
+        assert!(center[0] > 150, "la bande noire ne doit pas rester en haut : {center:?}");
     }
 
     #[test]

@@ -10,19 +10,9 @@ use std::time::{Duration, Instant};
 /// Issue d'un lancement borné. Les sorties sont gardées dans tous les cas (diagnostic).
 #[derive(Debug)]
 pub enum Bounded {
-    Finished {
-        status: ExitStatus,
-        stdout: String,
-        stderr: String,
-    },
-    TimedOut {
-        stdout: String,
-        stderr: String,
-    },
-    Cancelled {
-        stdout: String,
-        stderr: String,
-    },
+    Finished { status: ExitStatus, stdout: String, stderr: String },
+    TimedOut { stdout: String, stderr: String },
+    Cancelled { stdout: String, stderr: String },
 }
 
 /// Lecture au fil de l'eau d'une sortie : `watch` reçoit chaque morceau de texte dès qu'il
@@ -76,34 +66,19 @@ fn stop(child: &mut Child) {
 
 /// Lance `command` ; l'arrête s'il dépasse `limit` ou si `cancel` passe à vrai. Les sorties sont
 /// lues pendant l'exécution (un journal bavard ne peut pas bloquer le programme).
-pub fn run(
-    command: &mut Command,
-    limit: Duration,
-    cancel: &AtomicBool,
-) -> std::io::Result<Bounded> {
+pub fn run(command: &mut Command, limit: Duration, cancel: &AtomicBool) -> std::io::Result<Bounded> {
     run_watching(command, limit, cancel, None)
 }
 
 /// Comme `run`, en passant la sortie à `watch` au fur et à mesure (avancement d'un téléchargement).
-pub fn run_watching(
-    command: &mut Command,
-    limit: Duration,
-    cancel: &AtomicBool,
-    watch: Option<Watch>,
-) -> std::io::Result<Bounded> {
+pub fn run_watching(command: &mut Command, limit: Duration, cancel: &AtomicBool, watch: Option<Watch>) -> std::io::Result<Bounded> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let out = drain(
-        child.stdout.take().expect("sortie redirigée"),
-        watch.clone(),
-    );
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let out = drain(child.stdout.take().expect("sortie redirigée"), watch.clone());
     let err = drain(child.stderr.take().expect("erreurs redirigées"), watch);
     let started = Instant::now();
     let outcome = loop {
@@ -123,11 +98,7 @@ pub fn run_watching(
     let stdout = out.join().unwrap_or_default();
     let stderr = err.join().unwrap_or_default();
     Ok(match outcome {
-        Ok(status) => Bounded::Finished {
-            status,
-            stdout,
-            stderr,
-        },
+        Ok(status) => Bounded::Finished { status, stdout, stderr },
         Err(true) => Bounded::Cancelled { stdout, stderr },
         Err(false) => Bounded::TimedOut { stdout, stderr },
     })
@@ -152,16 +123,8 @@ mod tests {
     #[test]
     fn a_stuck_program_is_stopped_after_the_limit() {
         let start = Instant::now();
-        let result = run(
-            &mut long_command(),
-            Duration::from_millis(600),
-            &AtomicBool::new(false),
-        )
-        .unwrap();
-        assert!(
-            matches!(result, Bounded::TimedOut { ref stdout, .. } if stdout.contains("debut")),
-            "{result:?}"
-        );
+        let result = run(&mut long_command(), Duration::from_millis(600), &AtomicBool::new(false)).unwrap();
+        assert!(matches!(result, Bounded::TimedOut { ref stdout, .. } if stdout.contains("debut")), "{result:?}");
         assert!(start.elapsed() < Duration::from_secs(10));
     }
 
@@ -184,8 +147,6 @@ mod tests {
             c
         };
         let result = run(&mut c, Duration::from_secs(20), &AtomicBool::new(false)).unwrap();
-        assert!(
-            matches!(result, Bounded::Finished { ref status, ref stdout, .. } if status.success() && stdout.contains("bonjour"))
-        );
+        assert!(matches!(result, Bounded::Finished { ref status, ref stdout, .. } if status.success() && stdout.contains("bonjour")));
     }
 }

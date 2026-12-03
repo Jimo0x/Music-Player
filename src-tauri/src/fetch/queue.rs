@@ -43,16 +43,10 @@ impl fmt::Display for QueueError {
                 MAX_QUEUE_BYTES / (1024 * 1024)
             ),
             Self::TooManyJobs => {
-                write!(
-                    formatter,
-                    "Un lot ne peut pas dépasser {MAX_BATCH_SIZE} morceaux."
-                )
+                write!(formatter, "Un lot ne peut pas dépasser {MAX_BATCH_SIZE} morceaux.")
             }
             Self::UnsupportedVersion(version) => {
-                write!(
-                    formatter,
-                    "Version de fichier de file non prise en charge : {version}."
-                )
+                write!(formatter, "Version de fichier de file non prise en charge : {version}.")
             }
             Self::JobNotFound => write!(formatter, "Tâche de téléchargement introuvable."),
         }
@@ -122,8 +116,7 @@ impl QueueStore {
             Ok(items) => items,
             Err(QueueError::Io(error)) => return Err(QueueError::Io(error)),
             Err(_) => {
-                let aside =
-                    path.with_extension(format!("abime-{}.json", uuid::Uuid::new_v4().simple()));
+                let aside = path.with_extension(format!("abime-{}.json", uuid::Uuid::new_v4().simple()));
                 fs::rename(&path, &aside)?;
                 Vec::new()
             }
@@ -133,8 +126,7 @@ impl QueueStore {
         for item in &mut items {
             if item.state == JobState::Running {
                 item.state = JobState::Queued;
-                item.last_error =
-                    Some("Téléchargement interrompu ; tâche remise en attente.".into());
+                item.last_error = Some("Téléchargement interrompu ; tâche remise en attente.".into());
                 recovered = true;
             }
         }
@@ -149,10 +141,7 @@ impl QueueStore {
     /// File vide, enregistrée à `path` à la première modification : repli quand le fichier
     /// existant ne peut pas être lu (droits, disque), pour que l'appli démarre quand même.
     pub fn empty(path: impl Into<PathBuf>) -> Self {
-        Self {
-            path: path.into(),
-            items: Vec::new(),
-        }
+        Self { path: path.into(), items: Vec::new() }
     }
 
     pub fn items(&self) -> &[QueueItem] {
@@ -296,7 +285,10 @@ fn atomic_write(path: &Path, contents: &[u8]) -> Result<(), io::Error> {
 }
 
 fn write_new_file(path: &Path, contents: &[u8]) -> Result<(), io::Error> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
     file.write_all(contents)?;
     file.sync_all()?;
     Ok(())
@@ -310,7 +302,10 @@ fn temporary_path(path: &Path) -> PathBuf {
         .to_string_lossy();
     let sequence = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
 
-    parent.join(format!(".{name}.tmp-{}-{sequence}", std::process::id()))
+    parent.join(format!(
+        ".{name}.tmp-{}-{sequence}",
+        std::process::id()
+    ))
 }
 
 /// Identifiant unique d'une tâche, y compris d'un lancement à l'autre (un numéro de processus et
@@ -403,9 +398,7 @@ mod tests {
 
         let mut queue = QueueStore::open(&path).expect("file reprise malgre le fichier abime");
         assert!(queue.items().is_empty());
-        queue
-            .enqueue_many(vec![wanted("Morceau")])
-            .expect("la file fonctionne de nouveau");
+        queue.enqueue_many(vec![wanted("Morceau")]).expect("la file fonctionne de nouveau");
         let kept = std::fs::read_dir(directory.path())
             .expect("lecture du dossier")
             .filter_map(Result::ok)
@@ -423,10 +416,7 @@ mod tests {
             .expect("ajout");
         let unique: std::collections::HashSet<_> = ids.iter().collect();
         assert_eq!(unique.len(), 50);
-        assert!(
-            ids.iter().all(|id| id.len() == 32),
-            "identifiants aleatoires (uuid)"
-        );
+        assert!(ids.iter().all(|id| id.len() == 32), "identifiants aleatoires (uuid)");
     }
 
     #[test]
@@ -437,15 +427,9 @@ mod tests {
         let ids = queue
             .enqueue_many(vec![wanted("A"), wanted("B"), wanted("C"), wanted("D")])
             .expect("ajout");
-        queue
-            .set_state(&ids[0], JobState::Done, None)
-            .expect("fait");
-        queue
-            .set_state(&ids[1], JobState::Failed, Some("raté".into()))
-            .expect("échoué");
-        queue
-            .set_state(&ids[2], JobState::Cancelled, None)
-            .expect("annulé");
+        queue.set_state(&ids[0], JobState::Done, None).expect("fait");
+        queue.set_state(&ids[1], JobState::Failed, Some("raté".into())).expect("échoué");
+        queue.set_state(&ids[2], JobState::Cancelled, None).expect("annulé");
 
         assert_eq!(queue.remove_finished().expect("nettoyage"), 3);
         let restored = QueueStore::open(&path).expect("rechargement");

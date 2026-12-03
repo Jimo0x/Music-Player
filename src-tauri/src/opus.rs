@@ -29,25 +29,18 @@ fn parse_head(packet: &[u8]) -> Option<Head> {
     if !(1..=2).contains(&channels) || packet[18] != 0 {
         return None;
     }
-    Some(Head {
-        channels,
-        pre_skip: usize::from(u16::from_le_bytes([packet[10], packet[11]])),
-    })
+    Some(Head { channels, pre_skip: usize::from(u16::from_le_bytes([packet[10], packet[11]])) })
 }
 
 /// Ce fichier est-il de l'Opus dans un conteneur Ogg ? (Lit seulement le début.)
 pub fn is_ogg_opus(path: &Path) -> bool {
     let mut magic = [0u8; 4];
-    let Ok(mut file) = File::open(path) else {
-        return false;
-    };
+    let Ok(mut file) = File::open(path) else { return false };
     if file.read_exact(&mut magic).is_err() || &magic != b"OggS" {
         return false;
     }
     drop(file);
-    let Ok(file) = File::open(path) else {
-        return false;
-    };
+    let Ok(file) = File::open(path) else { return false };
     let mut packets = PacketReader::new(BufReader::new(file));
     matches!(packets.read_packet(), Ok(Some(p)) if parse_head(&p.data).is_some())
 }
@@ -55,9 +48,7 @@ pub fn is_ogg_opus(path: &Path) -> bool {
 /// Opus dans un conteneur MP4 (`.m4a`, `.mp4`) ? Le lecteur intégré ne le décode pas.
 pub fn is_mp4_opus(path: &Path) -> bool {
     let mut header = [0u8; 8];
-    let Ok(mut file) = File::open(path) else {
-        return false;
-    };
+    let Ok(mut file) = File::open(path) else { return false };
     if file.read_exact(&mut header).is_err() || &header[4..8] != b"ftyp" {
         return false;
     }
@@ -71,15 +62,10 @@ pub fn is_opus(path: &Path) -> bool {
 }
 
 /// Piste Opus d'un MP4 : le lecteur du conteneur, son numéro et son en-tête.
-fn mp4_opus_track(
-    path: &Path,
-) -> Option<(Box<dyn symphonia::core::formats::FormatReader>, u32, Head)> {
+fn mp4_opus_track(path: &Path) -> Option<(Box<dyn symphonia::core::formats::FormatReader>, u32, Head)> {
     use symphonia::core::codecs::CODEC_TYPE_OPUS;
     let format = crate::library::open_format(path)?;
-    let track = format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec == CODEC_TYPE_OPUS)?;
+    let track = format.tracks().iter().find(|t| t.codec_params.codec == CODEC_TYPE_OPUS)?;
     let head = parse_mp4_head(track.codec_params.extra_data.as_deref()?)?;
     let id = track.id;
     Some((format, id, head))
@@ -95,10 +81,7 @@ fn parse_mp4_head(extra: &[u8]) -> Option<Head> {
     if !(1..=2).contains(&channels) || extra[18] != 0 {
         return None;
     }
-    Some(Head {
-        channels,
-        pre_skip: usize::from(u16::from_be_bytes([extra[10], extra[11]])),
-    })
+    Some(Head { channels, pre_skip: usize::from(u16::from_be_bytes([extra[10], extra[11]])) })
 }
 
 /// Paquets décodés les uns après les autres, puis rassemblés en WAV.
@@ -113,19 +96,13 @@ impl Decoding {
     fn new(channels: usize) -> Result<Self, String> {
         let decoder = OpusDecoder::new(RATE, channels).map_err(|e| format!("Opus : {e:?}"))?;
         let frame = vec![0i16; decoder.max_frame_size_per_channel() * channels];
-        Ok(Self {
-            decoder,
-            frame,
-            pcm: Vec::new(),
-            channels,
-        })
+        Ok(Self { decoder, frame, pcm: Vec::new(), channels })
     }
 
     fn push(&mut self, data: &[u8]) {
         // Paquet abîmé au milieu : un trou plutôt qu'un fichier entier refusé.
         if let Ok(samples) = self.decoder.decode(data, &mut self.frame, false) {
-            self.pcm
-                .extend_from_slice(&self.frame[..samples * self.channels]);
+            self.pcm.extend_from_slice(&self.frame[..samples * self.channels]);
         }
     }
 
@@ -138,10 +115,7 @@ impl Decoding {
         let per_channel = self.pcm.len() / self.channels;
         let end = end.map_or(per_channel, |e| e.min(per_channel));
         let start = pre_skip.min(end);
-        Ok(wav_bytes(
-            &self.pcm[start * self.channels..end * self.channels],
-            self.channels,
-        ))
+        Ok(wav_bytes(&self.pcm[start * self.channels..end * self.channels], self.channels))
     }
 }
 
@@ -159,9 +133,7 @@ pub fn decode_to_wav(path: &Path) -> Result<Vec<u8>, String> {
         .and_then(|p| parse_head(&p.data))
         .ok_or("Ce fichier n'est pas un fichier Opus lisible.")?;
     // Deuxième paquet : les étiquettes.
-    packets
-        .read_packet()
-        .map_err(|_| "Fichier Opus incomplet.".to_string())?;
+    packets.read_packet().map_err(|_| "Fichier Opus incomplet.".to_string())?;
 
     let mut decoding = Decoding::new(head.channels)?;
     let mut last_position = 0u64;
@@ -172,15 +144,11 @@ pub fn decode_to_wav(path: &Path) -> Result<Vec<u8>, String> {
         }
         decoding.push(&packet.data);
     }
-    decoding.finish(
-        head.pre_skip,
-        (last_position > 0).then_some(last_position as usize),
-    )
+    decoding.finish(head.pre_skip, (last_position > 0).then_some(last_position as usize))
 }
 
 fn decode_mp4_to_wav(path: &Path) -> Result<Vec<u8>, String> {
-    let (mut format, id, head) =
-        mp4_opus_track(path).ok_or("Ce fichier n'est pas un fichier Opus lisible.")?;
+    let (mut format, id, head) = mp4_opus_track(path).ok_or("Ce fichier n'est pas un fichier Opus lisible.")?;
     let mut decoding = Decoding::new(head.channels)?;
     // Fin abîmée : on garde ce qui précède.
     while let Ok(packet) = format.next_packet() {
@@ -219,18 +187,11 @@ mod tests {
     use std::path::PathBuf;
 
     fn fixture(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name)
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
     }
 
     fn samples(wav: &[u8]) -> Vec<f64> {
-        wav[44..]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| f64::from(i16::from_le_bytes(*b)))
-            .collect()
+        wav[44..].as_chunks::<2>().0.iter().map(|b| f64::from(i16::from_le_bytes(*b))).collect()
     }
 
     /// Énergie du signal à une fréquence (Goertzel), rapportée à l'énergie totale.
@@ -250,30 +211,17 @@ mod tests {
     #[test]
     fn decodes_music_and_voice_with_the_right_tone_and_length() {
         // Fichiers créés avec ffmpeg/libopus : musique (CELT), voix (SILK), Opus en « .ogg ».
-        for (name, channels, freq) in [
-            ("ton-stereo.opus", 2u16, 440.0),
-            ("voix-mono.opus", 1, 300.0),
-            ("opus-dans-ogg.ogg", 1, 500.0),
-            ("opus-dans-m4a.m4a", 1, 600.0),
-        ] {
+        for (name, channels, freq) in [("ton-stereo.opus", 2u16, 440.0), ("voix-mono.opus", 1, 300.0), ("opus-dans-ogg.ogg", 1, 500.0), ("opus-dans-m4a.m4a", 1, 600.0)] {
             let path = fixture(name);
             assert!(is_opus(&path), "{name}");
             let wav = decode_to_wav(&path).unwrap_or_else(|e| panic!("{name} : {e}"));
             assert_eq!(&wav[..4], b"RIFF");
             assert_eq!(u16::from_le_bytes([wav[22], wav[23]]), channels, "{name}");
-            let mono: Vec<f64> = samples(&wav)
-                .iter()
-                .step_by(usize::from(channels))
-                .copied()
-                .collect();
+            let mono: Vec<f64> = samples(&wav).iter().step_by(usize::from(channels)).copied().collect();
             let secs = mono.len() as f64 / f64::from(RATE);
             assert!((secs - 1.0).abs() < 0.02, "{name} : {secs} s");
             let middle = &mono[mono.len() / 4..mono.len() * 3 / 4];
-            assert!(
-                share_at(middle, freq) > 0.8,
-                "{name} : pas le bon son ({})",
-                share_at(middle, freq)
-            );
+            assert!(share_at(middle, freq) > 0.8, "{name} : pas le bon son ({})", share_at(middle, freq));
         }
     }
 

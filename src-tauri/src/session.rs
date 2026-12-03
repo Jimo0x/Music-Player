@@ -144,19 +144,8 @@ mod tests {
             eq_gains: crate::eq::from_three([3.0, -2.0, 1.5]),
             output_device: Some("Casque (USB)".to_string()),
             immersive: crate::immersive::ImmersiveProfiles {
-                global: crate::immersive::ImmersiveSettings {
-                    enabled: true,
-                    room: true,
-                    ..Default::default()
-                },
-                playlists: [(
-                    "p1".to_string(),
-                    crate::immersive::ImmersiveSettings {
-                        speed: 20.0,
-                        ..Default::default()
-                    },
-                )]
-                .into(),
+                global: crate::immersive::ImmersiveSettings { enabled: true, room: true, ..Default::default() },
+                playlists: [("p1".to_string(), crate::immersive::ImmersiveSettings { speed: 20.0, ..Default::default() })].into(),
                 context: Some("p1".to_string()),
             },
         };

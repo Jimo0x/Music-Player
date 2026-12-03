@@ -57,19 +57,12 @@ struct KeyLine {
 }
 
 fn spake() -> (Spake2<Ed25519Group>, Vec<u8>) {
-    Spake2::<Ed25519Group>::start_symmetric(
-        &Password::new(KEY_PASSWORD),
-        &Identity::new(KEY_IDENTITY),
-    )
+    Spake2::<Ed25519Group>::start_symmetric(&Password::new(KEY_PASSWORD), &Identity::new(KEY_IDENTITY))
 }
 
 fn finish_key(state: Spake2<Ed25519Group>, line: &KeyLine) -> Result<Vec<u8>, String> {
-    let inbound = B64
-        .decode(line.cle.as_bytes())
-        .map_err(|_| "Échange de clé illisible.".to_string())?;
-    state
-        .finish(&inbound)
-        .map_err(|_| "Échange de clé refusé.".to_string())
+    let inbound = B64.decode(line.cle.as_bytes()).map_err(|_| "Échange de clé illisible.".to_string())?;
+    state.finish(&inbound).map_err(|_| "Échange de clé refusé.".to_string())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -101,30 +94,18 @@ struct Done {
 fn write_line(out: &mut impl Write, value: &impl Serialize) -> Result<(), String> {
     let mut line = serde_json::to_vec(value).map_err(|e| e.to_string())?;
     line.push(b'\n');
-    out.write_all(&line)
-        .and_then(|_| out.flush())
-        .map_err(|e| format!("Liaison coupée : {e}"))
+    out.write_all(&line).and_then(|_| out.flush()).map_err(|e| format!("Liaison coupée : {e}"))
 }
 
-fn read_line<T: for<'de> Deserialize<'de>>(
-    reader: &mut impl BufRead,
-    limit: u64,
-) -> Result<T, String> {
+fn read_line<T: for<'de> Deserialize<'de>>(reader: &mut impl BufRead, limit: u64) -> Result<T, String> {
     let mut line = Vec::new();
-    let n = reader
-        .by_ref()
-        .take(limit)
-        .read_until(b'\n', &mut line)
-        .map_err(|e| {
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-            ) {
-                "Le correspondant ne répond pas.".to_string()
-            } else {
-                format!("Liaison coupée : {e}")
-            }
-        })?;
+    let n = reader.by_ref().take(limit).read_until(b'\n', &mut line).map_err(|e| {
+        if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
+            "Le correspondant ne répond pas.".to_string()
+        } else {
+            format!("Liaison coupée : {e}")
+        }
+    })?;
     if n == 0 {
         return Err("Le correspondant s'est déconnecté.".into());
     }
@@ -143,23 +124,12 @@ fn send_once(
     accepted: &mut bool,
     progress: &mut impl FnMut(&'static str, u64, u64),
 ) -> Result<(), Failure> {
-    let lost = |e: String| {
-        if *accepted {
-            Failure::Retry(e)
-        } else {
-            Failure::Final(e)
-        }
-    };
+    let lost = |e: String| if *accepted { Failure::Retry(e) } else { Failure::Final(e) };
     let stream = addresses
         .iter()
         .filter_map(|a| a.parse::<SocketAddr>().ok())
         .find_map(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(4)).ok())
-        .ok_or_else(|| {
-            lost(
-                "Appareil injoignable : il a peut-être quitté le réseau ou fermé Music Player."
-                    .into(),
-            )
-        })?;
+        .ok_or_else(|| lost("Appareil injoignable : il a peut-être quitté le réseau ou fermé Music Player.".into()))?;
     let setup = |s: &TcpStream| -> std::io::Result<()> {
         s.set_write_timeout(Some(Duration::from_secs(60)))?;
         s.set_read_timeout(Some(DECISION + Duration::from_secs(10)))
@@ -170,14 +140,7 @@ fn send_once(
     // Échange de clé, puis tout est chiffré. Un appareil resté en 0.7.1 ou avant ne le
     // comprend pas et coupe la liaison : on le dit clairement.
     let (state, outbound) = spake();
-    write_line(
-        &mut plain_writer,
-        &KeyLine {
-            v: 2,
-            cle: B64.encode(outbound),
-        },
-    )
-    .map_err(lost)?;
+    write_line(&mut plain_writer, &KeyLine { v: 2, cle: B64.encode(outbound) }).map_err(lost)?;
     let reply: KeyLine = read_line(&mut plain_reader, 4096).map_err(|e| {
         if !*accepted && e.contains("déconnecté") {
             Failure::Final("L'autre appareil a une ancienne version de Music Player : mettez-le à jour pour recevoir.".into())
@@ -189,14 +152,7 @@ fn send_once(
     let (seal, open) = sealed::ciphers(&secret, true).map_err(Failure::Final)?;
     let mut reader = BufReader::new(OpenReader::new(plain_reader, open));
     let mut writer = SealWriter::new(plain_writer, seal);
-    write_line(
-        &mut writer,
-        &Hello {
-            v: 1,
-            offre: offer.clone(),
-        },
-    )
-    .map_err(lost)?;
+    write_line(&mut writer, &Hello { v: 1, offre: offer.clone() }).map_err(lost)?;
     if !*accepted {
         progress("attente", 0, offer.size);
     }
@@ -213,19 +169,10 @@ fn send_once(
     *accepted = true;
     let from = answer.depuis;
     let mut file = File::open(path).map_err(|e| Failure::Final(e.to_string()))?;
-    std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from))
-        .map_err(|e| Failure::Final(e.to_string()))?;
+    std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from)).map_err(|e| Failure::Final(e.to_string()))?;
     progress("envoi", from, offer.size);
-    transfer::copy_exact(&mut file, &mut writer, offer.size - from, cancel, |done| {
-        progress("envoi", from + done, offer.size)
-    })
-    .map_err(|e| {
-        if e.contains("annulé") {
-            Failure::Final(e)
-        } else {
-            Failure::Retry(e)
-        }
-    })?;
+    transfer::copy_exact(&mut file, &mut writer, offer.size - from, cancel, |done| progress("envoi", from + done, offer.size))
+        .map_err(|e| if e.contains("annulé") { Failure::Final(e) } else { Failure::Retry(e) })?;
     writer.flush().map_err(|e| Failure::Retry(e.to_string()))?;
     let done: Done = read_line(&mut reader, 4096).map_err(Failure::Retry)?;
     if done.fin != "ok" {
@@ -272,12 +219,8 @@ pub fn serve(
     cancel: &AtomicBool,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<Option<(Offer, std::path::PathBuf)>, String> {
-    stream
-        .set_read_timeout(Some(Duration::from_secs(15)))
-        .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(60)))
-        .map_err(|e| e.to_string())?;
+    stream.set_read_timeout(Some(Duration::from_secs(15))).map_err(|e| e.to_string())?;
+    stream.set_write_timeout(Some(Duration::from_secs(60))).map_err(|e| e.to_string())?;
     let control = stream.try_clone().map_err(|e| e.to_string())?;
     let mut plain_reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
     let mut plain_writer = stream;
@@ -286,30 +229,18 @@ pub fn serve(
         match first.get("v").and_then(serde_json::Value::as_u64) {
             // Envoi chiffré : réponse à l'échange de clé, puis l'offre arrive chiffrée.
             Some(2) => {
-                let line: KeyLine = serde_json::from_value(first)
-                    .map_err(|_| "Échange de clé illisible.".to_string())?;
+                let line: KeyLine = serde_json::from_value(first).map_err(|_| "Échange de clé illisible.".to_string())?;
                 let (state, outbound) = spake();
-                write_line(
-                    &mut plain_writer,
-                    &KeyLine {
-                        v: 2,
-                        cle: B64.encode(outbound),
-                    },
-                )?;
+                write_line(&mut plain_writer, &KeyLine { v: 2, cle: B64.encode(outbound) })?;
                 let secret = finish_key(state, &line)?;
                 let (seal, open) = sealed::ciphers(&secret, false)?;
                 let mut reader = BufReader::new(OpenReader::new(plain_reader, open));
                 let hello: Hello = read_line(&mut reader, 16 * 1024)?;
-                (
-                    Box::new(reader),
-                    Box::new(SealWriter::new(plain_writer, seal)),
-                    hello,
-                )
+                (Box::new(reader), Box::new(SealWriter::new(plain_writer, seal)), hello)
             }
             // Expéditeur resté en 0.7.1 ou avant : envoi en clair, toujours accepté à la réception.
             Some(1) => {
-                let hello: Hello =
-                    serde_json::from_value(first).map_err(|_| "Message illisible.".to_string())?;
+                let hello: Hello = serde_json::from_value(first).map_err(|_| "Message illisible.".to_string())?;
                 (Box::new(plain_reader), Box::new(plain_writer), hello)
             }
             _ => return Err("Version de Music Player trop différente.".into()),
@@ -318,49 +249,26 @@ pub fn serve(
         return Err("Version de Music Player trop différente.".into());
     }
     let offer = hello.offre;
-    let decision = if offer.size <= MAX_SIZE {
-        decide(&offer)
-    } else {
-        Decision::Refuse
-    };
+    let decision = if offer.size <= MAX_SIZE { decide(&offer) } else { Decision::Refuse };
     let Decision::Accept { dest, from } = decision else {
-        write_line(
-            &mut writer,
-            &Answer {
-                reponse: "non".into(),
-                depuis: 0,
-            },
-        )?;
+        write_line(&mut writer, &Answer { reponse: "non".into(), depuis: 0 })?;
         return Ok(None);
     };
     let from = from.min(offer.size);
     let mut out = if from > 0 {
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&dest)
-            .and_then(|f| {
-                f.set_len(from)?;
-                Ok(f)
-            })
+        std::fs::OpenOptions::new().write(true).open(&dest).and_then(|f| {
+            f.set_len(from)?;
+            Ok(f)
+        })
     } else {
         File::create(&dest)
     }
     .map_err(|e| e.to_string())?;
     std::io::Seek::seek(&mut out, std::io::SeekFrom::Start(from)).map_err(|e| e.to_string())?;
-    write_line(
-        &mut writer,
-        &Answer {
-            reponse: "oui".into(),
-            depuis: from,
-        },
-    )?;
-    control
-        .set_read_timeout(Some(Duration::from_secs(60)))
-        .map_err(|e| e.to_string())?;
+    write_line(&mut writer, &Answer { reponse: "oui".into(), depuis: from })?;
+    control.set_read_timeout(Some(Duration::from_secs(60))).map_err(|e| e.to_string())?;
     progress(from, offer.size);
-    transfer::copy_exact(&mut reader, &mut out, offer.size - from, cancel, |done| {
-        progress(from + done, offer.size)
-    })?;
+    transfer::copy_exact(&mut reader, &mut out, offer.size - from, cancel, |done| progress(from + done, offer.size))?;
     out.flush().map_err(|e| e.to_string())?;
     write_line(&mut writer, &Done { fin: "ok".into() })?;
     Ok(Some((offer, dest)))
@@ -379,8 +287,7 @@ struct Running {
 }
 
 static RUNNING: LazyLock<Mutex<Option<Running>>> = LazyLock::new(Default::default);
-static ANSWERS: LazyLock<Mutex<HashMap<String, mpsc::Sender<bool>>>> =
-    LazyLock::new(Default::default);
+static ANSWERS: LazyLock<Mutex<HashMap<String, mpsc::Sender<bool>>>> = LazyLock::new(Default::default);
 
 /// Identifiant de cet appareil (gardé dans le dossier de l'appli) : pour ne pas se voir
 /// soi-même dans la liste des appareils.
@@ -390,10 +297,7 @@ pub fn device_id(data_dir: &Path) -> String {
     struct Device {
         id: String,
     }
-    if let Some(device) = std::fs::read(&path)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Device>(&b).ok())
-    {
+    if let Some(device) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Device>(&b).ok()) {
         return device.id;
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
@@ -414,10 +318,7 @@ struct IncomingOffer {
 /// recevoir ; relancé si le nom ou le code change.
 pub fn start(app: &AppHandle, name: &str, code: Option<&str>) -> Result<(), String> {
     let mut running = RUNNING.locked();
-    if running
-        .as_ref()
-        .is_some_and(|r| r.name == name && r.code.as_deref() == code)
-    {
+    if running.as_ref().is_some_and(|r| r.name == name && r.code.as_deref() == code) {
         return Ok(());
     }
     if let Some(previous) = running.take() {
@@ -433,16 +334,9 @@ pub fn start(app: &AppHandle, name: &str, code: Option<&str>) -> Result<(), Stri
     if let Some(code) = code {
         properties.push(("ami", code));
     }
-    let info = ServiceInfo::new(
-        SERVICE,
-        &format!("mp-{}", &id[..12]),
-        &host,
-        "",
-        port,
-        &properties[..],
-    )
-    .map_err(|e| e.to_string())?
-    .enable_addr_auto();
+    let info = ServiceInfo::new(SERVICE, &format!("mp-{}", &id[..12]), &host, "", port, &properties[..])
+        .map_err(|e| e.to_string())?
+        .enable_addr_auto();
     let fullname = info.get_fullname().to_string();
     daemon.register(info).map_err(|e| e.to_string())?;
     let stop = Arc::new(AtomicBool::new(false));
@@ -451,13 +345,7 @@ pub fn start(app: &AppHandle, name: &str, code: Option<&str>) -> Result<(), Stri
         let stop = stop.clone();
         std::thread::spawn(move || accept_loop(app, listener, stop));
     }
-    *running = Some(Running {
-        daemon,
-        fullname,
-        name: name.to_string(),
-        code: code.map(str::to_string),
-        stop,
-    });
+    *running = Some(Running { daemon, fullname, name: name.to_string(), code: code.map(str::to_string), stop });
     Ok(())
 }
 
@@ -492,8 +380,7 @@ fn accept_loop(app: AppHandle, listener: TcpListener, stop: Arc<AtomicBool>) {
 
 /// Réceptions interrompues, par identifiant d'envoi : identifiant montré à l'interface et
 /// fichier partiel. L'expéditeur qui se reconnecte reprend là, sans redemander l'accord.
-static PARTIALS: LazyLock<Mutex<HashMap<String, (String, std::path::PathBuf)>>> =
-    LazyLock::new(Default::default);
+static PARTIALS: LazyLock<Mutex<HashMap<String, (String, std::path::PathBuf)>>> = LazyLock::new(Default::default);
 
 fn handle(app: AppHandle, stream: TcpStream) {
     let Some(dir) = crate::commands::share_temp_dir(&app) else {
@@ -516,13 +403,7 @@ fn handle(app: AppHandle, stream: TcpStream) {
             let id = id.borrow().clone();
             let (tx, rx) = mpsc::channel();
             ANSWERS.locked().insert(id.clone(), tx);
-            let _ = app.emit(
-                "nearby-offer",
-                IncomingOffer {
-                    id: id.clone(),
-                    offer: offer.clone(),
-                },
-            );
+            let _ = app.emit("nearby-offer", IncomingOffer { id: id.clone(), offer: offer.clone() });
             let accepted = rx.recv_timeout(DECISION).unwrap_or(false);
             ANSWERS.locked().remove(&id);
             if !accepted {
@@ -531,9 +412,7 @@ fn handle(app: AppHandle, stream: TcpStream) {
             transfer::link_cancel(&id, cancel.clone());
             let dest = dir.join(format!("{id}.{}", crate::sharing::EXTENSION));
             if !offer.id.is_empty() {
-                PARTIALS
-                    .locked()
-                    .insert(offer.id.clone(), (id, dest.clone()));
+                PARTIALS.locked().insert(offer.id.clone(), (id, dest.clone()));
                 resumed_offer = Some(offer.id.clone());
             }
             Decision::Accept { dest, from: 0 }
@@ -573,14 +452,9 @@ fn handle(app: AppHandle, stream: TcpStream) {
         // Coupure : le fichier partiel est gardé, l'expéditeur va se reconnecter.
         Err(_) if resumed_offer.is_some() => {
             let mut p = Progress::new(&id, "reprise", 0, 0);
-            p.message =
-                Some("Connexion perdue : reprise dès que l'expéditeur se reconnecte…".into());
+            p.message = Some("Connexion perdue : reprise dès que l'expéditeur se reconnecte…".into());
             transfer::emit(&app, p);
-            give_up_later(
-                app.clone(),
-                id.clone(),
-                resumed_offer.clone().unwrap_or_default(),
-            );
+            give_up_later(app.clone(), id.clone(), resumed_offer.clone().unwrap_or_default());
         }
         Err(e) => end("erreur", Some(e)),
     }
@@ -590,11 +464,7 @@ fn handle(app: AppHandle, stream: TcpStream) {
 /// l'interface prévenue, au lieu d'afficher une reprise sans fin.
 fn give_up_later(app: AppHandle, id: String, offer_id: String) {
     let size = |offer_id: &str| {
-        PARTIALS
-            .locked()
-            .get(offer_id)
-            .and_then(|(_, path)| std::fs::metadata(path).ok())
-            .map(|m| m.len())
+        PARTIALS.locked().get(offer_id).and_then(|(_, path)| std::fs::metadata(path).ok()).map(|m| m.len())
     };
     let before = size(&offer_id);
     std::thread::spawn(move || {
@@ -629,8 +499,7 @@ pub fn scan(app: &AppHandle, wait: Duration) -> Result<Vec<Peer>, String> {
     let daemon = match guard.as_ref() {
         Some(running) => &running.daemon,
         None => {
-            temporary =
-                ServiceDaemon::new().map_err(|e| format!("Réseau local indisponible : {e}"))?;
+            temporary = ServiceDaemon::new().map_err(|e| format!("Réseau local indisponible : {e}"))?;
             &temporary
         }
     };
@@ -638,38 +507,17 @@ pub fn scan(app: &AppHandle, wait: Duration) -> Result<Vec<Peer>, String> {
     let deadline = Instant::now() + wait;
     let mut peers: Vec<Peer> = Vec::new();
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-        let Ok(event) = events.recv_timeout(left) else {
-            break;
-        };
-        let ServiceEvent::ServiceResolved(info) = event else {
-            continue;
-        };
-        let Some(id) = info
-            .txt_properties
-            .get_property_val_str("id")
-            .map(str::to_string)
-        else {
-            continue;
-        };
+        let Ok(event) = events.recv_timeout(left) else { break };
+        let ServiceEvent::ServiceResolved(info) = event else { continue };
+        let Some(id) = info.txt_properties.get_property_val_str("id").map(str::to_string) else { continue };
         if id == own {
             continue;
         }
-        let name = info
-            .txt_properties
-            .get_property_val_str("nom")
-            .unwrap_or("Appareil")
-            .to_string();
-        let code = info
-            .txt_properties
-            .get_property_val_str("ami")
-            .map(str::to_string);
-        let mut ips: Vec<std::net::IpAddr> =
-            info.addresses.iter().map(|a| a.to_ip_addr()).collect();
+        let name = info.txt_properties.get_property_val_str("nom").unwrap_or("Appareil").to_string();
+        let code = info.txt_properties.get_property_val_str("ami").map(str::to_string);
+        let mut ips: Vec<std::net::IpAddr> = info.addresses.iter().map(|a| a.to_ip_addr()).collect();
         ips.sort_by_key(|ip| ip.is_ipv6());
-        let addresses: Vec<String> = ips
-            .into_iter()
-            .map(|ip| SocketAddr::new(ip, info.port).to_string())
-            .collect();
+        let addresses: Vec<String> = ips.into_iter().map(|ip| SocketAddr::new(ip, info.port).to_string()).collect();
         match peers.iter_mut().find(|p| p.id == id) {
             Some(peer) => {
                 for a in addresses {
@@ -678,12 +526,7 @@ pub fn scan(app: &AppHandle, wait: Duration) -> Result<Vec<Peer>, String> {
                     }
                 }
             }
-            None => peers.push(Peer {
-                id,
-                name,
-                addresses,
-                code,
-            }),
+            None => peers.push(Peer { id, name, addresses, code }),
         }
     }
     let _ = daemon.stop_browse(SERVICE);
@@ -697,17 +540,7 @@ mod tests {
     use super::*;
 
     fn offer(size: u64) -> Offer {
-        Offer {
-            id: "envoi-1".into(),
-            from: "Téléphone de Lou".into(),
-            kind: "track".into(),
-            name: "Essai".into(),
-            tracks: 1,
-            size,
-            acks: true,
-            part: 0,
-            parts: 0,
-        }
+        Offer { id: "envoi-1".into(), from: "Téléphone de Lou".into(), kind: "track".into(), name: "Essai".into(), tracks: 1, size, acks: true, part: 0, parts: 0 }
     }
 
     #[test]
@@ -724,54 +557,29 @@ mod tests {
                 // Première liaison coupée après 400 Ko environ.
                 let cut = AtomicBool::new(false);
                 let (first, _) = listener.accept().unwrap();
-                let interrupted = serve(
-                    first,
-                    |_| Decision::Accept {
-                        dest: dest.clone(),
-                        from: 0,
-                    },
-                    &cut,
-                    |done, _| {
-                        if done >= 400_000 {
-                            cut.store(true, Ordering::SeqCst);
-                        }
-                    },
-                );
+                let interrupted = serve(first, |_| Decision::Accept { dest: dest.clone(), from: 0 }, &cut, |done, _| {
+                    if done >= 400_000 {
+                        cut.store(true, Ordering::SeqCst);
+                    }
+                });
                 assert!(interrupted.is_err());
                 let partial = std::fs::metadata(&dest).unwrap().len();
                 // Reprise : pas de nouvelle question, on repart de ce qui est déjà là.
                 let (second, _) = listener.accept().unwrap();
-                let resumed = serve(
-                    second,
-                    |_| Decision::Accept {
-                        dest: dest.clone(),
-                        from: partial,
-                    },
-                    &AtomicBool::new(false),
-                    |_, _| {},
-                );
+                let resumed = serve(second, |_| Decision::Accept { dest: dest.clone(), from: partial }, &AtomicBool::new(false), |_, _| {});
                 (resumed, partial)
             })
         };
         let mut stages = Vec::new();
-        send_to(
-            &[address],
-            &source,
-            &offer(content.len() as u64),
-            &AtomicBool::new(false),
-            |s, _, _| {
-                if stages.last() != Some(&s) {
-                    stages.push(s)
-                }
-            },
-        )
+        send_to(&[address], &source, &offer(content.len() as u64), &AtomicBool::new(false), |s, _, _| {
+            if stages.last() != Some(&s) {
+                stages.push(s)
+            }
+        })
         .unwrap();
         let (resumed, partial) = receiving.join().unwrap();
         assert!(resumed.unwrap().is_some());
-        assert!(
-            partial >= 400_000 && partial < content.len() as u64,
-            "{partial}"
-        );
+        assert!(partial >= 400_000 && partial < content.len() as u64, "{partial}");
         assert!(stages.contains(&"reprise"), "{stages:?}");
         assert_eq!(std::fs::read(dest).unwrap(), content);
     }
@@ -796,35 +604,20 @@ mod tests {
                 let (stream, _) = listener.accept().unwrap();
                 serve(
                     stream,
-                    |o| {
-                        if o.from == "Téléphone de Lou" {
-                            Decision::Accept { dest, from: 0 }
-                        } else {
-                            Decision::Refuse
-                        }
-                    },
+                    |o| if o.from == "Téléphone de Lou" { Decision::Accept { dest, from: 0 } } else { Decision::Refuse },
                     &AtomicBool::new(false),
                     |_, _| {},
                 )
             })
         };
         let mut stages = Vec::new();
-        send_to(
-            &[address],
-            &source,
-            &offer(content.len() as u64),
-            &AtomicBool::new(false),
-            |s, _, _| {
-                if stages.last() != Some(&s) {
-                    stages.push(s)
-                }
-            },
-        )
+        send_to(&[address], &source, &offer(content.len() as u64), &AtomicBool::new(false), |s, _, _| {
+            if stages.last() != Some(&s) {
+                stages.push(s)
+            }
+        })
         .unwrap();
-        assert_eq!(
-            receiving.join().unwrap().unwrap().map(|(o, _)| o),
-            Some(offer(content.len() as u64))
-        );
+        assert_eq!(receiving.join().unwrap().unwrap().map(|(o, _)| o), Some(offer(content.len() as u64)));
         assert_eq!(stages, vec!["attente", "envoi"]);
         assert_eq!(std::fs::read(dest).unwrap(), content);
     }
@@ -839,24 +632,12 @@ mod tests {
             let dest = dest.clone();
             std::thread::spawn(move || {
                 let (stream, _) = listener.accept().unwrap();
-                serve(
-                    stream,
-                    |_| Decision::Accept { dest, from: 0 },
-                    &AtomicBool::new(false),
-                    |_, _| {},
-                )
+                serve(stream, |_| Decision::Accept { dest, from: 0 }, &AtomicBool::new(false), |_, _| {})
             })
         };
         let mut stream = TcpStream::connect(&address).unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
-        write_line(
-            &mut stream,
-            &Hello {
-                v: 1,
-                offre: offer(7),
-            },
-        )
-        .unwrap();
+        write_line(&mut stream, &Hello { v: 1, offre: offer(7) }).unwrap();
         let answer: Answer = read_line(&mut reader, 4096).unwrap();
         assert_eq!(answer.reponse, "oui");
         stream.write_all(b"contenu").unwrap();
@@ -875,21 +656,9 @@ mod tests {
         let dest = dir.path().join("recu.mpshare");
         let receiving = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            serve(
-                stream,
-                |_| Decision::Refuse,
-                &AtomicBool::new(false),
-                |_, _| {},
-            )
+            serve(stream, |_| Decision::Refuse, &AtomicBool::new(false), |_, _| {})
         });
-        let err = send_to(
-            &[address],
-            &source,
-            &offer(7),
-            &AtomicBool::new(false),
-            |_, _, _| {},
-        )
-        .unwrap_err();
+        let err = send_to(&[address], &source, &offer(7), &AtomicBool::new(false), |_, _, _| {}).unwrap_err();
         assert!(err.contains("refusé"), "{err}");
         assert!(receiving.join().unwrap().unwrap().is_none());
         assert!(!dest.exists());
@@ -899,14 +668,7 @@ mod tests {
     fn an_unreachable_device_gives_a_clear_message() {
         let (listener, address) = pair();
         drop(listener);
-        let err = send_to(
-            &[address],
-            Path::new("x"),
-            &offer(1),
-            &AtomicBool::new(false),
-            |_, _, _| {},
-        )
-        .unwrap_err();
+        let err = send_to(&[address], Path::new("x"), &offer(1), &AtomicBool::new(false), |_, _, _| {}).unwrap_err();
         assert!(err.contains("injoignable"), "{err}");
     }
 

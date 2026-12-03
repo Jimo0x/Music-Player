@@ -1,22 +1,22 @@
 pub mod align;
 pub mod appearance;
 pub mod audio;
-pub mod bounded;
 pub mod commands;
-pub mod default_app;
 pub mod dolby;
+pub mod default_app;
 pub mod duplicates;
 pub mod eq;
 pub mod favorites;
-pub mod fetch;
-pub mod ffmpeg;
 pub mod immersive;
+pub mod ffmpeg;
 pub mod library;
+pub mod media_controls;
 pub mod listening;
 pub mod lyrics;
-pub mod media_controls;
 pub mod nearby;
 pub mod opus;
+pub mod bounded;
+pub mod fetch;
 pub mod playlists;
 pub mod power;
 pub mod queue;
@@ -24,10 +24,10 @@ pub mod remote;
 pub mod sealed;
 pub mod session;
 pub mod sharing;
-pub mod shortcut_icon;
 pub mod spectrum;
-pub mod state;
 pub mod transfer;
+pub mod shortcut_icon;
+pub mod state;
 pub mod updater;
 pub mod waveform;
 
@@ -63,9 +63,7 @@ pub fn run() {
                 .unwrap_or_else(|_| std::env::temp_dir().join("music-player"));
             std::fs::create_dir_all(&data_dir).ok();
             #[cfg(desktop)]
-            default_app::set_pending(default_app::file_from_args(
-                &std::env::args().collect::<Vec<_>>(),
-            ));
+            default_app::set_pending(default_app::file_from_args(&std::env::args().collect::<Vec<_>>()));
 
             let mut state = AppState::new(data_dir.clone());
             state.music_dir = sharing::public_music_dir(app.path().audio_dir().ok());
@@ -115,15 +113,10 @@ pub fn run() {
                 // Journal d'écoute (rétrospective du mois et de l'année) : temps réellement écouté.
                 {
                     let status = state.audio.status();
-                    let playing =
-                        status.current_path.is_some() && !status.is_paused && !status.finished;
+                    let playing = status.current_path.is_some() && !status.is_paused && !status.finished;
                     keep_awake.set(playing);
                     // Rien de chargé : pas de recherche dans la bibliothèque 3 fois par seconde.
-                    let current = status
-                        .current_path
-                        .as_ref()
-                        .and_then(|_| state.queue.locked().current().cloned())
-                        .and_then(|id| state.find_track(&id));
+                    let current = status.current_path.as_ref().and_then(|_| state.queue.locked().current().cloned()).and_then(|id| state.find_track(&id));
                     let shown = current.as_ref();
                     if let Some(done) = tracker.tick(shown, playing) {
                         let _ = listening::record(&state.data_dir, &done);

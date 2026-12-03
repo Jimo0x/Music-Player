@@ -46,13 +46,7 @@ pub struct SystemMedia {
 fn command_of(event: souvlaki::MediaControlEvent) -> Option<MediaCommand> {
     use souvlaki::{MediaControlEvent as E, SeekDirection};
     const STEP_MS: f64 = 10_000.0;
-    let signed = |d: SeekDirection, ms: f64| {
-        if matches!(d, SeekDirection::Forward) {
-            ms
-        } else {
-            -ms
-        }
-    };
+    let signed = |d: SeekDirection, ms: f64| if matches!(d, SeekDirection::Forward) { ms } else { -ms };
     let (command, arg) = match event {
         E::Play => ("play", 0.0),
         E::Pause | E::Stop => ("pause", 0.0),
@@ -87,8 +81,7 @@ impl SystemMedia {
             // Sans bus de session (serveur, conteneur), souvlaki échouerait dans son propre fil :
             // on n'essaie même pas.
             let bus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
-                || std::env::var_os("XDG_RUNTIME_DIR")
-                    .is_some_and(|dir| std::path::Path::new(&dir).join("bus").exists());
+                || std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|dir| std::path::Path::new(&dir).join("bus").exists());
             if !bus {
                 return;
             }
@@ -99,9 +92,7 @@ impl SystemMedia {
             dbus_name: "music_player",
             hwnd,
         };
-        let Ok(mut controls) = souvlaki::MediaControls::new(config) else {
-            return;
-        };
+        let Ok(mut controls) = souvlaki::MediaControls::new(config) else { return };
         let app = app.clone();
         let attached = controls.attach(move |event| {
             if let Some(command) = command_of(event) {
@@ -124,9 +115,7 @@ pub fn media_update(media: State<SystemMedia>, info: NowPlaying) {
         use crate::state::Locked;
         use std::time::Duration;
         let mut guard = media.controls.locked();
-        let Some(controls) = guard.as_mut() else {
-            return;
-        };
+        let Some(controls) = guard.as_mut() else { return };
         let cover = (!info.cover.is_empty()).then(|| format!("file://{}", info.cover));
         let _ = controls.set_metadata(souvlaki::MediaMetadata {
             title: Some(&info.title),
@@ -135,9 +124,7 @@ pub fn media_update(media: State<SystemMedia>, info: NowPlaying) {
             cover_url: cover.as_deref(),
             duration: (info.duration_ms > 0).then(|| Duration::from_millis(info.duration_ms)),
         });
-        let progress = Some(souvlaki::MediaPosition(Duration::from_millis(
-            info.position_ms,
-        )));
+        let progress = Some(souvlaki::MediaPosition(Duration::from_millis(info.position_ms)));
         let _ = controls.set_playback(if info.playing {
             souvlaki::MediaPlayback::Playing { progress }
         } else {
@@ -173,18 +160,9 @@ mod tests {
         assert_eq!(c(E::Toggle), Some(("toggle", 0.0)));
         assert_eq!(c(E::Stop), Some(("pause", 0.0)));
         assert_eq!(c(E::Next), Some(("next", 0.0)));
-        assert_eq!(
-            c(E::Seek(SeekDirection::Backward)),
-            Some(("seekBy", -10_000.0))
-        );
-        assert_eq!(
-            c(E::SeekBy(SeekDirection::Forward, Duration::from_secs(5))),
-            Some(("seekBy", 5_000.0))
-        );
-        assert_eq!(
-            c(E::SetPosition(MediaPosition(Duration::from_millis(61_500)))),
-            Some(("seek", 61_500.0))
-        );
+        assert_eq!(c(E::Seek(SeekDirection::Backward)), Some(("seekBy", -10_000.0)));
+        assert_eq!(c(E::SeekBy(SeekDirection::Forward, Duration::from_secs(5))), Some(("seekBy", 5_000.0)));
+        assert_eq!(c(E::SetPosition(MediaPosition(Duration::from_millis(61_500)))), Some(("seek", 61_500.0)));
         assert_eq!(c(E::SetVolume(0.5)), None);
     }
 }

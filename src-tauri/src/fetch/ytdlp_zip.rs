@@ -35,11 +35,7 @@ fn version_path(data_dir: &Path) -> PathBuf {
 
 /// Version installée, s'il y en a une.
 pub fn installed_version(data_dir: &Path) -> Option<String> {
-    zip_path(data_dir)
-        .is_file()
-        .then(|| fs::read_to_string(version_path(data_dir)).ok())
-        .flatten()
-        .map(|v| v.trim().to_owned())
+    zip_path(data_dir).is_file().then(|| fs::read_to_string(version_path(data_dir)).ok()).flatten().map(|v| v.trim().to_owned())
 }
 
 fn agent() -> ureq::Agent {
@@ -53,19 +49,11 @@ fn agent() -> ureq::Agent {
 fn get(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, JobError> {
     let mut response = agent
         .get(url)
-        .header(
-            "User-Agent",
-            "MusicPlayer (https://github.com/LoickAmg/Music-Player)",
-        )
+        .header("User-Agent", "MusicPlayer (https://github.com/LoickAmg/Music-Player)")
         .call()
-        .map_err(|error| {
-            JobError::Network(format!("Téléchargement de yt-dlp impossible : {error}"))
-        })?;
+        .map_err(|error| JobError::Network(format!("Téléchargement de yt-dlp impossible : {error}")))?;
     if response.status().as_u16() != 200 {
-        return Err(JobError::Network(format!(
-            "GitHub a répondu {} pour yt-dlp.",
-            response.status().as_u16()
-        )));
+        return Err(JobError::Network(format!("GitHub a répondu {} pour yt-dlp.", response.status().as_u16())));
     }
     let mut bytes = Vec::new();
     response
@@ -74,9 +62,7 @@ fn get(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, JobError> 
         .limit(limit)
         .reader()
         .read_to_end(&mut bytes)
-        .map_err(|error| {
-            JobError::Network(format!("Téléchargement de yt-dlp interrompu : {error}"))
-        })?;
+        .map_err(|error| JobError::Network(format!("Téléchargement de yt-dlp interrompu : {error}")))?;
     Ok(bytes)
 }
 
@@ -84,18 +70,13 @@ fn get(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, JobError> 
 pub fn expected_sha256(sums: &str, name: &str) -> Option<String> {
     sums.lines().find_map(|line| {
         let (hash, file) = line.split_once(char::is_whitespace)?;
-        (file.trim().trim_start_matches('*') == name
-            && hash.len() == 64
-            && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| hash.to_ascii_lowercase())
+        (file.trim().trim_start_matches('*') == name && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| hash.to_ascii_lowercase())
     })
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// yt-dlp prêt à servir : téléchargé s'il manque, remplacé si une version plus récente est
@@ -121,15 +102,9 @@ fn update(data_dir: &Path) -> Result<(), JobError> {
     let agent = agent();
     let release: serde_json::Value = serde_json::from_slice(&get(&agent, LATEST, 2 * 1024 * 1024)?)
         .map_err(|_| JobError::Failed("Réponse de GitHub illisible pour yt-dlp.".to_owned()))?;
-    let tag = release
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_owned();
+    let tag = release.get("tag_name").and_then(|v| v.as_str()).unwrap_or_default().to_owned();
     if tag.is_empty() || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.') {
-        return Err(JobError::Failed(
-            "Version de yt-dlp inattendue sur GitHub.".to_owned(),
-        ));
+        return Err(JobError::Failed("Version de yt-dlp inattendue sur GitHub.".to_owned()));
     }
     // Déjà la dernière : on note seulement la vérification du jour.
     if installed_version(data_dir).as_deref() == Some(tag.as_str()) {
@@ -137,26 +112,19 @@ fn update(data_dir: &Path) -> Result<(), JobError> {
         return Ok(());
     }
     let base = format!("https://github.com/yt-dlp/yt-dlp/releases/download/{tag}");
-    let sums =
-        String::from_utf8(get(&agent, &format!("{base}/{SUMS}"), 64 * 1024)?).unwrap_or_default();
-    let expected = expected_sha256(&sums, ASSET).ok_or_else(|| {
-        JobError::Failed("Empreinte de yt-dlp introuvable sur GitHub.".to_owned())
-    })?;
+    let sums = String::from_utf8(get(&agent, &format!("{base}/{SUMS}"), 64 * 1024)?).unwrap_or_default();
+    let expected = expected_sha256(&sums, ASSET).ok_or_else(|| JobError::Failed("Empreinte de yt-dlp introuvable sur GitHub.".to_owned()))?;
     let bytes = get(&agent, &format!("{base}/{ASSET}"), MAX_BYTES)?;
     if sha256_hex(&bytes) != expected {
         return Err(JobError::Failed("Le fichier yt-dlp téléchargé ne correspond pas à son empreinte : il n'a pas été installé.".to_owned()));
     }
     let dir = dir(data_dir);
-    fs::create_dir_all(&dir)
-        .map_err(|e| JobError::Failed(format!("Dossier de yt-dlp impossible à créer : {e}")))?;
+    fs::create_dir_all(&dir).map_err(|e| JobError::Failed(format!("Dossier de yt-dlp impossible à créer : {e}")))?;
     // Remplacement d'un bloc : jamais de fichier à moitié écrit à la place de l'ancien.
     let tmp = dir.join("yt-dlp.zip.part");
-    fs::write(&tmp, &bytes)
-        .map_err(|e| JobError::Failed(format!("yt-dlp impossible à enregistrer : {e}")))?;
-    fs::rename(&tmp, zip_path(data_dir))
-        .map_err(|e| JobError::Failed(format!("yt-dlp impossible à installer : {e}")))?;
-    fs::write(version_path(data_dir), &tag)
-        .map_err(|e| JobError::Failed(format!("Version de yt-dlp non notée : {e}")))?;
+    fs::write(&tmp, &bytes).map_err(|e| JobError::Failed(format!("yt-dlp impossible à enregistrer : {e}")))?;
+    fs::rename(&tmp, zip_path(data_dir)).map_err(|e| JobError::Failed(format!("yt-dlp impossible à installer : {e}")))?;
+    fs::write(version_path(data_dir), &tag).map_err(|e| JobError::Failed(format!("Version de yt-dlp non notée : {e}")))?;
     Ok(())
 }
 
@@ -176,10 +144,7 @@ mod tests {
 
     #[test]
     fn fingerprint_matches_the_standard() {
-        assert_eq!(
-            sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 
     /// Essai réel (réseau) : `cargo test --lib -- --ignored --nocapture installe_le_vrai_yt_dlp`.
@@ -188,11 +153,7 @@ mod tests {
     fn installe_le_vrai_yt_dlp() {
         let dir = tempfile::tempdir().unwrap();
         let zip = ensure(dir.path()).unwrap();
-        println!(
-            "yt-dlp {} : {} octets",
-            installed_version(dir.path()).unwrap(),
-            fs::metadata(&zip).unwrap().len()
-        );
+        println!("yt-dlp {} : {} octets", installed_version(dir.path()).unwrap(), fs::metadata(&zip).unwrap().len());
         // Deuxième appel le même jour : rien n'est retéléchargé.
         let modified = fs::metadata(&zip).unwrap().modified().unwrap();
         ensure(dir.path()).unwrap();

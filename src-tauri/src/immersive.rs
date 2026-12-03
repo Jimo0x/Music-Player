@@ -180,16 +180,8 @@ fn store(params: Params) {
 }
 
 fn republish() {
-    let settings = LAST
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or_default();
-    store(Params {
-        settings,
-        bypass: BYPASS.load(Ordering::SeqCst),
-        lite: LITE.load(Ordering::SeqCst),
-    });
+    let settings = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    store(Params { settings, bypass: BYPASS.load(Ordering::SeqCst), lite: LITE.load(Ordering::SeqCst) });
 }
 
 /// Applique des réglages (déjà choisis entre globaux et playlist) au son en cours.
@@ -213,11 +205,7 @@ fn current_params() -> Params {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone()
-        .unwrap_or(Params {
-            settings: ImmersiveSettings::default(),
-            bypass: false,
-            lite: false,
-        })
+        .unwrap_or(Params { settings: ImmersiveSettings::default(), bypass: false, lite: false })
 }
 
 // ---------------------------------------------------------------------
@@ -285,18 +273,9 @@ fn build_table(rate: u32) -> HrirTable {
             (data, taps)
         }
     };
-    let mut table = HrirTable {
-        taps,
-        data,
-        latency: 0,
-    };
+    let mut table = HrirTable { taps, data, latency: 0 };
     // Retard propre : position du pic des deux oreilles pour un son de face.
-    let front: Vec<f32> = table
-        .ir(0, 0)
-        .iter()
-        .zip(table.ir(0, 1))
-        .map(|(l, r)| l.abs() + r.abs())
-        .collect();
+    let front: Vec<f32> = table.ir(0, 0).iter().zip(table.ir(0, 1)).map(|(l, r)| l.abs() + r.abs()).collect();
     table.latency = front
         .iter()
         .enumerate()
@@ -353,10 +332,7 @@ struct DelayLine {
 
 impl DelayLine {
     fn new(len: usize) -> Self {
-        Self {
-            buf: vec![0.0; len.max(2)],
-            pos: 0,
-        }
+        Self { buf: vec![0.0; len.max(2)], pos: 0 }
     }
     fn push(&mut self, x: f32) {
         self.pos = (self.pos + 1) % self.buf.len();
@@ -409,16 +385,11 @@ const THETA_MIN: f32 = 5.0 * PI / 6.0;
 /// Ombre de la tête pour une oreille : H(s) = (α·s + β) / (s + β), β = 2c/a, discrétisé par
 /// la transformation bilinéaire. `incidence` : angle entre le son et l'axe de l'oreille.
 fn head_shadow(sample_rate: f32, incidence: f32) -> (f32, f32, f32) {
-    let alpha =
-        (1.0 + ALPHA_MIN / 2.0) + (1.0 - ALPHA_MIN / 2.0) * (incidence * PI / THETA_MIN).cos();
+    let alpha = (1.0 + ALPHA_MIN / 2.0) + (1.0 - ALPHA_MIN / 2.0) * (incidence * PI / THETA_MIN).cos();
     let beta = 2.0 * SPEED_OF_SOUND / HEAD_RADIUS;
     let k = 2.0 * sample_rate;
     let norm = k + beta;
-    (
-        (alpha * k + beta) / norm,
-        (beta - alpha * k) / norm,
-        (beta - k) / norm,
-    )
+    ((alpha * k + beta) / norm, (beta - alpha * k) / norm, (beta - k) / norm)
 }
 
 /// Retard (s) d'une oreille selon l'incidence, décalé pour rester positif.
@@ -455,8 +426,7 @@ struct HeadModel {
 
 impl HeadModel {
     fn new(sample_rate: f32) -> Self {
-        let max_delay =
-            (HEAD_RADIUS / SPEED_OF_SOUND * (1.0 + FRAC_PI_2) * sample_rate).ceil() as usize + 4;
+        let max_delay = (HEAD_RADIUS / SPEED_OF_SOUND * (1.0 + FRAC_PI_2) * sample_rate).ceil() as usize + 4;
         let mut back = OnePole::default();
         let x = (-TAU * 4000.0 / sample_rate).exp();
         back.b0 = 1.0 - x;
@@ -506,10 +476,7 @@ impl HeadModel {
 
     fn reset(&mut self) {
         self.delay.clear();
-        self.shadow
-            .iter_mut()
-            .chain(self.back.iter_mut())
-            .for_each(OnePole::reset);
+        self.shadow.iter_mut().chain(self.back.iter_mut()).for_each(OnePole::reset);
     }
 }
 
@@ -526,12 +493,7 @@ struct HrtfModel {
 impl HrtfModel {
     fn new(sample_rate: u32) -> Self {
         let table = table_for(sample_rate);
-        Self {
-            table,
-            history: vec![0.0; table.taps * 2],
-            pos: 0,
-            coeffs: [vec![0.0; table.taps], vec![0.0; table.taps]],
-        }
+        Self { table, history: vec![0.0; table.taps * 2], pos: 0, coeffs: [vec![0.0; table.taps], vec![0.0; table.taps]] }
     }
 
     fn latency(&self) -> f32 {
@@ -645,24 +607,15 @@ impl Room {
             COMB_TUNING
                 .iter()
                 .map(|&t| {
-                    let max =
-                        (((t + spread) as f32) * rate_scale * MAX_ROOM_SCALE).ceil() as usize + 1;
-                    Comb {
-                        buf: vec![0.0; max],
-                        len: max,
-                        idx: 0,
-                        store: 0.0,
-                    }
+                    let max = (((t + spread) as f32) * rate_scale * MAX_ROOM_SCALE).ceil() as usize + 1;
+                    Comb { buf: vec![0.0; max], len: max, idx: 0, store: 0.0 }
                 })
                 .collect::<Vec<_>>()
         };
         let make_allpasses = |spread: usize| {
             ALLPASS_TUNING
                 .iter()
-                .map(|&t| Allpass {
-                    buf: vec![0.0; ((((t + spread) as f32) * rate_scale).ceil() as usize).max(1)],
-                    idx: 0,
-                })
+                .map(|&t| Allpass { buf: vec![0.0; ((((t + spread) as f32) * rate_scale).ceil() as usize).max(1)], idx: 0 })
                 .collect::<Vec<_>>()
         };
         let mut room = Self {
@@ -691,8 +644,7 @@ impl Room {
             self.scale = scale;
             for (ch, spread) in [(0, 0), (1, STEREO_SPREAD)] {
                 for (comb, &t) in self.combs[ch].iter_mut().zip(COMB_TUNING.iter()) {
-                    comb.len = ((((t + spread) as f32) * self.rate_scale * scale).round() as usize)
-                        .clamp(1, comb.buf.len());
+                    comb.len = ((((t + spread) as f32) * self.rate_scale * scale).round() as usize).clamp(1, comb.buf.len());
                     if comb.idx >= comb.len {
                         comb.idx = 0;
                     }
@@ -798,9 +750,7 @@ impl Processor {
         if self.params.room_on() || self.room.is_some() {
             let lite = self.params.lite;
             let settings = self.params.settings.clone();
-            self.room
-                .get_or_insert_with(|| Room::new(self.sample_rate as f32))
-                .configure(&settings, lite);
+            self.room.get_or_insert_with(|| Room::new(self.sample_rate as f32)).configure(&settings, lite);
         }
     }
 
@@ -861,9 +811,7 @@ impl Processor {
             let s = &self.params.settings;
             let turns_per_sec = s.speed / 60.0;
             let dir = if s.clockwise { -1.0 } else { 1.0 };
-            self.azimuth = (self.azimuth
-                + dir * TAU * turns_per_sec * BLOCK as f32 / self.sample_rate as f32)
-                .rem_euclid(TAU);
+            self.azimuth = (self.azimuth + dir * TAU * turns_per_sec * BLOCK as f32 / self.sample_rate as f32).rem_euclid(TAU);
             match (self.active_engine, &mut self.hrtf) {
                 (Engine3d::Hrtf, Some(h)) => h.set_direction(self.azimuth),
                 _ => self.head.set_direction(self.azimuth),
@@ -966,11 +914,7 @@ where
             return Some(right);
         }
         let l = self.input.next()?;
-        let r = if self.in_channels == 2 {
-            self.input.next()?
-        } else {
-            l
-        };
+        let r = if self.in_channels == 2 { self.input.next()? } else { l };
         let (out_l, out_r) = self.processor.frame(l, r);
         self.pending = Some(out_r);
         Some(out_l)
@@ -983,9 +927,7 @@ where
 {
     fn current_span_len(&self) -> Option<usize> {
         let len = self.input.current_span_len()?;
-        Some(
-            if self.in_channels == 1 { len * 2 } else { len } + usize::from(self.pending.is_some()),
-        )
+        Some(if self.in_channels == 1 { len * 2 } else { len } + usize::from(self.pending.is_some()))
     }
     fn channels(&self) -> ChannelCount {
         if self.passthrough {
@@ -1023,11 +965,7 @@ mod tests {
 
     impl TestSource {
         fn new(samples: Vec<f32>, sample_rate: u32, channels: u16) -> Self {
-            Self {
-                samples: samples.into_iter(),
-                sample_rate,
-                channels,
-            }
+            Self { samples: samples.into_iter(), sample_rate, channels }
         }
     }
 
@@ -1082,10 +1020,7 @@ mod tests {
     }
 
     fn split(v: &[f32]) -> (Vec<f32>, Vec<f32>) {
-        (
-            v.iter().step_by(2).copied().collect(),
-            v.iter().skip(1).step_by(2).copied().collect(),
-        )
+        (v.iter().step_by(2).copied().collect(), v.iter().skip(1).step_by(2).copied().collect())
     }
 
     #[test]
@@ -1110,11 +1045,7 @@ mod tests {
     fn more_than_two_channels_pass_through() {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let input = noise(600, 5);
-        let settings = ImmersiveSettings {
-            enabled: true,
-            room: true,
-            ..Default::default()
-        };
+        let settings = ImmersiveSettings { enabled: true, room: true, ..Default::default() };
         let out = run(settings, input.clone(), 48_000, 6);
         assert_eq!(out, input);
     }
@@ -1123,13 +1054,7 @@ mod tests {
     fn ears_at(engine: Engine3d, azimuth: f32, rate: u32) -> (f32, f32) {
         let mut p = Processor::new(rate);
         p.params = Params {
-            settings: ImmersiveSettings {
-                enabled: true,
-                rotation: true,
-                engine,
-                intensity: 1.0,
-                ..Default::default()
-            },
+            settings: ImmersiveSettings { enabled: true, rotation: true, engine, intensity: 1.0, ..Default::default() },
             bypass: false,
             lite: false,
         };
@@ -1175,10 +1100,7 @@ mod tests {
             for az in [0.0f32, 1.0, 2.0, 3.0] {
                 let (l, r) = ears_at(engine, az, 48_000);
                 let level = ((l * l + r * r) / 2.0).sqrt() / input_rms;
-                assert!(
-                    (0.4..2.2).contains(&level),
-                    "{engine:?} az {az} : niveau relatif {level}"
-                );
+                assert!((0.4..2.2).contains(&level), "{engine:?} az {az} : niveau relatif {level}");
             }
         }
     }
@@ -1187,14 +1109,7 @@ mod tests {
     fn rotation_moves_the_sound_between_the_ears_and_never_explodes() {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         for engine in [Engine3d::Head, Engine3d::Hrtf] {
-            let settings = ImmersiveSettings {
-                enabled: true,
-                rotation: true,
-                engine,
-                speed: 30.0,
-                intensity: 1.0,
-                ..Default::default()
-            };
+            let settings = ImmersiveSettings { enabled: true, rotation: true, engine, speed: 30.0, intensity: 1.0, ..Default::default() };
             // 2 s à 30 tours/min : un tour complet.
             let out = run(settings, stereo(&noise(88_200, 9)), 44_100, 2);
             assert!(out.iter().all(|x| x.is_finite() && x.abs() < 4.0));
@@ -1207,10 +1122,7 @@ mod tests {
                 .collect();
             let max = balances.iter().cloned().fold(f32::MIN, f32::max);
             let min = balances.iter().cloned().fold(f32::MAX, f32::min);
-            assert!(
-                max > 0.2 && min < -0.2,
-                "{engine:?} : balances {balances:?}"
-            );
+            assert!(max > 0.2 && min < -0.2, "{engine:?} : balances {balances:?}");
         }
     }
 
@@ -1220,13 +1132,7 @@ mod tests {
         for lite in [false, true] {
             let mut input = stereo(&noise(22_050, 4));
             input.extend(std::iter::repeat_n(0.0, 44_100));
-            let settings = ImmersiveSettings {
-                enabled: true,
-                rotation: false,
-                room: true,
-                room_mix: 0.5,
-                ..Default::default()
-            };
+            let settings = ImmersiveSettings { enabled: true, rotation: false, room: true, room_mix: 0.5, ..Default::default() };
             set_bypass(false);
             set_lite(lite);
             publish(&settings);
@@ -1242,12 +1148,7 @@ mod tests {
     #[test]
     fn bypass_returns_to_the_original_sound_without_a_jump() {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let settings = ImmersiveSettings {
-            enabled: true,
-            rotation: true,
-            room: true,
-            ..Default::default()
-        };
+        let settings = ImmersiveSettings { enabled: true, rotation: true, room: true, ..Default::default() };
         set_lite(false);
         set_bypass(false);
         publish(&settings);
@@ -1258,30 +1159,18 @@ mod tests {
         out.extend(src);
         set_bypass(false);
         // Pas de saut brutal au moment du basculement.
-        let jumps = out
-            .windows(2)
-            .map(|w| (w[1] - w[0]).abs())
-            .fold(0.0f32, f32::max);
+        let jumps = out.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
         assert!(jumps < 1.5, "saut {jumps}");
         // Une fois la rampe et la queue de salle passées, le son d'origine revient.
         let end = out.len() - 2000;
-        let diff: f32 = out[end..]
-            .iter()
-            .zip(&input[end..])
-            .map(|(a, b)| (a - b).abs())
-            .fold(0.0, f32::max);
+        let diff: f32 = out[end..].iter().zip(&input[end..]).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(diff < 0.02, "écart {diff}");
     }
 
     #[test]
     fn playlist_settings_win_over_global_ones_only_in_their_context() {
         let mut profiles = ImmersiveProfiles::default();
-        let soiree = ImmersiveSettings {
-            enabled: true,
-            room: true,
-            room_preset: "club".into(),
-            ..Default::default()
-        };
+        let soiree = ImmersiveSettings { enabled: true, room: true, room_preset: "club".into(), ..Default::default() };
         profiles.playlists.insert("p1".into(), soiree.clone());
         assert_eq!(profiles.effective(), &profiles.global);
         profiles.context = Some("p1".into());
@@ -1292,14 +1181,7 @@ mod tests {
 
     #[test]
     fn out_of_range_settings_are_clamped() {
-        let s = ImmersiveSettings {
-            speed: 1000.0,
-            intensity: f32::NAN,
-            room_mix: -3.0,
-            room_predelay_ms: 9999.0,
-            ..Default::default()
-        }
-        .sanitized();
+        let s = ImmersiveSettings { speed: 1000.0, intensity: f32::NAN, room_mix: -3.0, room_predelay_ms: 9999.0, ..Default::default() }.sanitized();
         assert_eq!(s.speed, 40.0);
         assert_eq!(s.intensity, ImmersiveSettings::default().intensity);
         assert_eq!(s.room_mix, 0.0);
@@ -1325,58 +1207,18 @@ mod tests {
         let secs = 30;
         let input = stereo(&noise(48_000 * secs, 2));
         for (name, s, lite) in [
-            (
-                "tête",
-                ImmersiveSettings {
-                    enabled: true,
-                    engine: Engine3d::Head,
-                    ..Default::default()
-                },
-                false,
-            ),
-            (
-                "HRTF",
-                ImmersiveSettings {
-                    enabled: true,
-                    engine: Engine3d::Hrtf,
-                    ..Default::default()
-                },
-                false,
-            ),
-            (
-                "HRTF + salle",
-                ImmersiveSettings {
-                    enabled: true,
-                    engine: Engine3d::Hrtf,
-                    room: true,
-                    ..Default::default()
-                },
-                false,
-            ),
-            (
-                "HRTF + salle légère",
-                ImmersiveSettings {
-                    enabled: true,
-                    engine: Engine3d::Hrtf,
-                    room: true,
-                    ..Default::default()
-                },
-                true,
-            ),
+            ("tête", ImmersiveSettings { enabled: true, engine: Engine3d::Head, ..Default::default() }, false),
+            ("HRTF", ImmersiveSettings { enabled: true, engine: Engine3d::Hrtf, ..Default::default() }, false),
+            ("HRTF + salle", ImmersiveSettings { enabled: true, engine: Engine3d::Hrtf, room: true, ..Default::default() }, false),
+            ("HRTF + salle légère", ImmersiveSettings { enabled: true, engine: Engine3d::Hrtf, room: true, ..Default::default() }, true),
         ] {
             set_bypass(false);
             set_lite(lite);
             publish(&s);
             let t = std::time::Instant::now();
-            let out: Vec<f32> =
-                ImmersiveSource::new(TestSource::new(input.clone(), 48_000, 2)).collect();
+            let out: Vec<f32> = ImmersiveSource::new(TestSource::new(input.clone(), 48_000, 2)).collect();
             let el = t.elapsed();
-            println!(
-                "{name:>20} : {secs} s traitées en {:?} ({:.2} % d'un cœur), niveau {:.2}",
-                el,
-                el.as_secs_f64() / secs as f64 * 100.0,
-                rms(&out) / rms(&input)
-            );
+            println!("{name:>20} : {secs} s traitées en {:?} ({:.2} % d'un cœur), niveau {:.2}", el, el.as_secs_f64() / secs as f64 * 100.0, rms(&out) / rms(&input));
         }
         set_lite(false);
     }

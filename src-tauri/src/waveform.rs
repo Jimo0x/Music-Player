@@ -54,29 +54,16 @@ fn reduce(peaks: &[f32]) -> Vec<u8> {
     let bars: Vec<f32> = (0..BARS)
         .map(|i| {
             let start = i * peaks.len() / BARS;
-            let end = ((i + 1) * peaks.len() / BARS)
-                .max(start + 1)
-                .min(peaks.len());
-            peaks[start.min(peaks.len() - 1)..end]
-                .iter()
-                .copied()
-                .fold(0.0, f32::max)
+            let end = ((i + 1) * peaks.len() / BARS).max(start + 1).min(peaks.len());
+            peaks[start.min(peaks.len() - 1)..end].iter().copied().fold(0.0, f32::max)
         })
         .collect();
     let max = bars.iter().copied().fold(0.0, f32::max);
     let min = bars.iter().copied().fold(f32::INFINITY, f32::min).min(max);
     bars.iter()
         .map(|&b| {
-            let level = if max - min > 1e-6 {
-                (b - min) / (max - min)
-            } else if max > 0.0 {
-                1.0
-            } else {
-                0.0
-            };
-            (FLOOR as f32 + level * (255.0 - FLOOR as f32))
-                .round()
-                .clamp(0.0, 255.0) as u8
+            let level = if max - min > 1e-6 { (b - min) / (max - min) } else if max > 0.0 { 1.0 } else { 0.0 };
+            (FLOOR as f32 + level * (255.0 - FLOOR as f32)).round().clamp(0.0, 255.0) as u8
         })
         .collect()
 }
@@ -85,14 +72,8 @@ fn reduce(peaks: &[f32]) -> Vec<u8> {
 /// analysé de nouveau).
 fn cache_name(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
-    let modified = meta
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs();
-    let digest =
-        Sha256::digest(format!("{}|{}|{modified}", path.to_string_lossy(), meta.len()).as_bytes());
+    let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let digest = Sha256::digest(format!("{}|{}|{modified}", path.to_string_lossy(), meta.len()).as_bytes());
     Some(digest.iter().take(16).map(|b| format!("{b:02x}")).collect())
 }
 
@@ -132,37 +113,21 @@ mod tests {
         // 10 s « muets », 10 s forts, 10 s moyens, à 1 000 échantillons par seconde.
         let samples = (0..30_000).map(|i| match i / 10_000 {
             0 => 0.0,
-            1 => {
-                if i % 2 == 0 {
-                    0.9
-                } else {
-                    -0.9
-                }
-            }
+            1 => if i % 2 == 0 { 0.9 } else { -0.9 },
             _ => 0.3,
         });
         let bars = bars_from_samples(samples);
         assert_eq!(bars.len(), BARS);
         assert_eq!(bars[10], FLOOR, "silence = barre minimale");
-        assert_eq!(
-            bars[BARS / 2],
-            255,
-            "le passage le plus fort atteint le haut"
-        );
+        assert_eq!(bars[BARS / 2], 255, "le passage le plus fort atteint le haut");
         let quiet = bars[BARS - 10];
-        assert!(
-            quiet > 70 && quiet < 120,
-            "passage moyen à un tiers de la hauteur : {quiet}"
-        );
+        assert!(quiet > 70 && quiet < 120, "passage moyen à un tiers de la hauteur : {quiet}");
     }
 
     #[test]
     fn an_empty_or_silent_file_gives_flat_bars() {
         assert_eq!(bars_from_samples(std::iter::empty()), vec![FLOOR; BARS]);
-        assert_eq!(
-            bars_from_samples(std::iter::repeat_n(0.0, 50_000)),
-            vec![FLOOR; BARS]
-        );
+        assert_eq!(bars_from_samples(std::iter::repeat_n(0.0, 50_000)), vec![FLOOR; BARS]);
     }
 
     #[test]
@@ -180,3 +145,4 @@ mod tests {
         assert!(cache_name(&missing).is_none());
     }
 }
+

@@ -22,21 +22,12 @@ fn nonce(counter: u64) -> [u8; 12] {
 }
 
 /// Clés d'émission et de réception tirées du secret partagé (une par sens).
-pub fn ciphers(
-    secret: &[u8],
-    sender: bool,
-) -> Result<(ChaCha20Poly1305, ChaCha20Poly1305), String> {
+pub fn ciphers(secret: &[u8], sender: bool) -> Result<(ChaCha20Poly1305, ChaCha20Poly1305), String> {
     let hkdf = Hkdf::<Sha256>::new(None, secret);
     let (mut forward, mut backward) = ([0u8; 32], [0u8; 32]);
-    hkdf.expand(b"proximite envoi vers reception", &mut forward)
-        .map_err(|e| e.to_string())?;
-    hkdf.expand(b"proximite reception vers envoi", &mut backward)
-        .map_err(|e| e.to_string())?;
-    let (seal, open) = if sender {
-        (forward, backward)
-    } else {
-        (backward, forward)
-    };
+    hkdf.expand(b"proximite envoi vers reception", &mut forward).map_err(|e| e.to_string())?;
+    hkdf.expand(b"proximite reception vers envoi", &mut backward).map_err(|e| e.to_string())?;
+    let (seal, open) = if sender { (forward, backward) } else { (backward, forward) };
     Ok((
         ChaCha20Poly1305::new_from_slice(&seal).map_err(|e| e.to_string())?,
         ChaCha20Poly1305::new_from_slice(&open).map_err(|e| e.to_string())?,
@@ -52,11 +43,7 @@ pub struct SealWriter<W: Write> {
 
 impl<W: Write> SealWriter<W> {
     pub fn new(inner: W, cipher: ChaCha20Poly1305) -> Self {
-        Self {
-            inner,
-            cipher,
-            counter: 0,
-        }
+        Self { inner, cipher, counter: 0 }
     }
 }
 
@@ -71,8 +58,7 @@ impl<W: Write> Write for SealWriter<W> {
             .encrypt(Nonce::from_slice(&nonce(self.counter)), &buf[..n])
             .map_err(|_| io::Error::other("Chiffrement impossible."))?;
         self.counter += 1;
-        let len =
-            u32::try_from(sealed.len()).map_err(|_| io::Error::other("Trame trop longue."))?;
+        let len = u32::try_from(sealed.len()).map_err(|_| io::Error::other("Trame trop longue."))?;
         self.inner.write_all(&len.to_be_bytes())?;
         self.inner.write_all(&sealed)?;
         Ok(n)
@@ -94,13 +80,7 @@ pub struct OpenReader<R: Read> {
 
 impl<R: Read> OpenReader<R> {
     pub fn new(inner: R, cipher: ChaCha20Poly1305) -> Self {
-        Self {
-            inner,
-            cipher,
-            counter: 0,
-            plain: Vec::new(),
-            at: 0,
-        }
+        Self { inner, cipher, counter: 0, plain: Vec::new(), at: 0 }
     }
 }
 
@@ -116,22 +96,14 @@ impl<R: Read> Read for OpenReader<R> {
             self.inner.read_exact(&mut len[1..])?;
             let len = u32::from_be_bytes(len) as usize;
             if !(TAG..=FRAME + TAG).contains(&len) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "Trame invalide.",
-                ));
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Trame invalide."));
             }
             let mut sealed = vec![0u8; len];
             self.inner.read_exact(&mut sealed)?;
             self.plain = self
                 .cipher
                 .decrypt(Nonce::from_slice(&nonce(self.counter)), sealed.as_slice())
-                .map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Données altérées ou mauvaise clé.",
-                    )
-                })?;
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Données altérées ou mauvaise clé."))?;
             self.counter += 1;
             self.at = 0;
         }
@@ -146,14 +118,8 @@ impl<R: Read> Read for OpenReader<R> {
 mod tests {
     use super::*;
 
-    fn pair() -> (
-        (ChaCha20Poly1305, ChaCha20Poly1305),
-        (ChaCha20Poly1305, ChaCha20Poly1305),
-    ) {
-        (
-            ciphers(b"secret commun", true).unwrap(),
-            ciphers(b"secret commun", false).unwrap(),
-        )
+    fn pair() -> ((ChaCha20Poly1305, ChaCha20Poly1305), (ChaCha20Poly1305, ChaCha20Poly1305)) {
+        (ciphers(b"secret commun", true).unwrap(), ciphers(b"secret commun", false).unwrap())
     }
 
     #[test]
@@ -161,21 +127,11 @@ mod tests {
         let ((seal, _), (_, open)) = pair();
         let message: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let mut wire = Vec::new();
-        SealWriter::new(&mut wire, seal)
-            .write_all(&message)
-            .unwrap();
-        assert!(
-            wire.len() > message.len(),
-            "étiquettes et longueurs ajoutées"
-        );
-        assert!(
-            !wire.windows(64).any(|w| w == &message[1000..1064]),
-            "le texte clair n'apparaît pas"
-        );
+        SealWriter::new(&mut wire, seal).write_all(&message).unwrap();
+        assert!(wire.len() > message.len(), "étiquettes et longueurs ajoutées");
+        assert!(!wire.windows(64).any(|w| w == &message[1000..1064]), "le texte clair n'apparaît pas");
         let mut back = Vec::new();
-        OpenReader::new(wire.as_slice(), open)
-            .read_to_end(&mut back)
-            .unwrap();
+        OpenReader::new(wire.as_slice(), open).read_to_end(&mut back).unwrap();
         assert_eq!(back, message);
     }
 
@@ -183,19 +139,13 @@ mod tests {
     fn a_tampered_frame_or_a_wrong_key_is_refused() {
         let ((seal, _), (_, open)) = pair();
         let mut wire = Vec::new();
-        SealWriter::new(&mut wire, seal)
-            .write_all(b"offre de partage")
-            .unwrap();
+        SealWriter::new(&mut wire, seal).write_all(b"offre de partage").unwrap();
         let mut tampered = wire.clone();
         let last = tampered.len() - 1;
         tampered[last] ^= 1;
         let mut out = Vec::new();
-        assert!(OpenReader::new(tampered.as_slice(), open)
-            .read_to_end(&mut out)
-            .is_err());
+        assert!(OpenReader::new(tampered.as_slice(), open).read_to_end(&mut out).is_err());
         let (_, other) = ciphers(b"autre secret", false).unwrap();
-        assert!(OpenReader::new(wire.as_slice(), other)
-            .read_to_end(&mut out)
-            .is_err());
+        assert!(OpenReader::new(wire.as_slice(), other).read_to_end(&mut out).is_err());
     }
 }

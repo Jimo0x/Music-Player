@@ -39,9 +39,7 @@ fn split_word_tags(text: &str, line_ms: u64) -> (String, Option<Vec<(u64, String
     let mut tagged = false;
     let mut rest = text;
     while let Some(open) = rest.find('<') {
-        let Some(close) = rest[open..].find('>') else {
-            break;
-        };
+        let Some(close) = rest[open..].find('>') else { break };
         let tag = &rest[open + 1..open + close];
         let Some(ms) = parse_timestamp(tag) else {
             // Pas une balise de temps (« <3 », « < > ») : texte ordinaire.
@@ -65,13 +63,7 @@ fn split_word_tags(text: &str, line_ms: u64) -> (String, Option<Vec<(u64, String
     if !current.trim().is_empty() {
         words.push((current_ms, current));
     }
-    let clean: String = words
-        .iter()
-        .map(|(_, w)| w.as_str())
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let clean: String = words.iter().map(|(_, w)| w.as_str()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     if !tagged || words.is_empty() {
         return (if tagged { clean } else { text.to_string() }, None);
     }
@@ -138,8 +130,7 @@ pub fn parse_lrc(text: &str) -> Option<Vec<LyricLine>> {
             let words = raw_words.as_ref().map(|list| {
                 list.iter()
                     .map(|(w_ms, w)| LyricWord {
-                        time_ms: (time_ms as i64 + *w_ms as i64 - first_stamp as i64)
-                            .max(time_ms as i64) as u64,
+                        time_ms: (time_ms as i64 + *w_ms as i64 - first_stamp as i64).max(time_ms as i64) as u64,
                         text: w.trim_start().to_string(),
                     })
                     .collect()
@@ -742,9 +733,7 @@ impl Lrclib {
                             .get("retry-after")
                             .and_then(|v| v.to_str().ok())
                             .and_then(|v| v.trim().parse::<u64>().ok())
-                            .map_or(Duration::from_millis(1200), |secs| {
-                                Duration::from_secs(secs.clamp(1, 4))
-                            });
+                            .map_or(Duration::from_millis(1200), |secs| Duration::from_secs(secs.clamp(1, 4)));
                         continue;
                     }
                     self.answered = true;
@@ -896,16 +885,8 @@ fn fetch_online_detail(track: &Track) -> (Result<Option<Lyrics>, String>, bool) 
 /// « D Juno » et « DJuno » sur LRCLIB.
 fn artist_variants(artist: &str) -> Vec<String> {
     let mut out = vec![artist.trim().to_string()];
-    let spaced: String = artist
-        .replace(['(', ')', '[', ']'], " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let glued: String = artist
-        .replace(['(', ')', '[', ']'], "")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let spaced: String = artist.replace(['(', ')', '[', ']'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let glued: String = artist.replace(['(', ')', '[', ']'], "").split_whitespace().collect::<Vec<_>>().join(" ");
     for v in [spaced, glued] {
         if !v.is_empty() && !out.contains(&v) {
             out.push(v);
@@ -935,18 +916,9 @@ pub fn fetch_synced(track: &Track) -> Result<Option<Lyrics>, String> {
     let duration = track.duration_secs;
     let variant = speed_variant(&track.title);
     let mut words: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for piece in title_pieces(&track.title)
-        .iter()
-        .chain(artist.iter())
-        .chain(std::iter::once(&bare))
-    {
+    for piece in title_pieces(&track.title).iter().chain(artist.iter()).chain(std::iter::once(&bare)) {
         for v in artist_variants(piece) {
-            words.extend(
-                normalize(&v)
-                    .split(' ')
-                    .filter(|w| !w.is_empty())
-                    .map(str::to_string),
-            );
+            words.extend(normalize(&v).split(' ').filter(|w| !w.is_empty()).map(str::to_string));
         }
     }
     let mut queries = vec![default_query(track)];
@@ -965,11 +937,7 @@ pub fn fetch_synced(track: &Track) -> Result<Option<Lyrics>, String> {
         let results: Vec<LrclibRecord> = lrclib
             .search(&[("q", q)])
             .into_iter()
-            .filter(|r| {
-                r.synced_lyrics
-                    .as_deref()
-                    .is_some_and(|s| !s.trim().is_empty())
-            })
+            .filter(|r| r.synced_lyrics.as_deref().is_some_and(|s| !s.trim().is_empty()))
             .collect();
         best.offer(results, |r| {
             score(r, &title, artist.as_deref(), duration, variant)
@@ -994,16 +962,8 @@ fn lyrics_ovh(track: &Track) -> Option<Lyrics> {
     if title.trim().is_empty() || artist.trim().is_empty() {
         return None;
     }
-    let url = format!(
-        "{LYRICS_OVH}/{}/{}",
-        encode_segment(artist.trim()),
-        encode_segment(title.trim())
-    );
-    let mut response = agent()
-        .get(url)
-        .header("User-Agent", USER_AGENT)
-        .call()
-        .ok()?;
+    let url = format!("{LYRICS_OVH}/{}/{}", encode_segment(artist.trim()), encode_segment(title.trim()));
+    let mut response = agent().get(url).header("User-Agent", USER_AGENT).call().ok()?;
     if response.status().as_u16() != 200 {
         return None;
     }
@@ -1025,9 +985,7 @@ fn lyrics_ovh(track: &Track) -> Option<Lyrics> {
 fn encode_segment(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -1038,10 +996,7 @@ fn encode_segment(text: &str) -> String {
 fn clean_ovh(text: &str) -> Option<String> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines: Vec<&str> = text.lines().map(str::trim_end).collect();
-    if lines
-        .first()
-        .is_some_and(|l| l.to_lowercase().starts_with("paroles de la chanson"))
-    {
+    if lines.first().is_some_and(|l| l.to_lowercase().starts_with("paroles de la chanson")) {
         lines.remove(0);
     }
     let mut out: Vec<&str> = Vec::new();
@@ -1454,13 +1409,7 @@ fn write_cache(cache_dir: &Path, track_id: &str, lyrics: &Option<Lyrics>) {
 }
 
 fn write_entry(cache_dir: &Path, track_id: &str, lyrics: &Option<Lyrics>, pinned: bool) {
-    write_entry_recheck(
-        cache_dir,
-        track_id,
-        lyrics,
-        pinned,
-        now_secs() + RECHECK_SECS,
-    );
+    write_entry_recheck(cache_dir, track_id, lyrics, pinned, now_secs() + RECHECK_SECS);
 }
 
 fn write_entry_recheck(
@@ -1488,21 +1437,12 @@ pub fn unsynced_text(track: &Track, cache_dir: &Path) -> Option<Lyrics> {
     lyrics_for(track, cache_dir, false, false, Vec::new)
         .ok()
         .flatten()
-        .filter(|l| {
-            l.synced.is_none()
-                && !l.instrumental
-                && l.plain.as_deref().is_some_and(|p| !p.trim().is_empty())
-        })
+        .filter(|l| l.synced.is_none() && !l.instrumental && l.plain.as_deref().is_some_and(|p| !p.trim().is_empty()))
 }
 
 /// Retient la version synchronisée automatiquement (align.rs) à la place du texte seul, en
 /// gardant un éventuel choix de l'utilisateur (paroles choisies à la main restent épinglées).
-pub fn store_aligned(
-    track: &Track,
-    cache_dir: &Path,
-    mut lyrics: Lyrics,
-    lines: Vec<LyricLine>,
-) -> Lyrics {
+pub fn store_aligned(track: &Track, cache_dir: &Path, mut lyrics: Lyrics, lines: Vec<LyricLine>) -> Lyrics {
     let pinned = read_entry(cache_dir, &track.id).is_some_and(|e| e.pinned);
     lyrics.synced = Some(lines);
     lyrics.source = format!("{} · synchronisées automatiquement", lyrics.source);
@@ -1524,10 +1464,7 @@ pub struct Upgrade {
 /// choix de l'utilisateur, ni à des paroles déjà synchronisées. Sans `force`, ne recherche
 /// qu'une fois la date de nouvelle vérification passée (LRCLIB a déjà dit ne rien avoir).
 pub fn upgrade_to_synced(track: &Track, cache_dir: &Path, force: bool) -> Upgrade {
-    let nothing = Upgrade {
-        lyrics: None,
-        retry: false,
-    };
+    let nothing = Upgrade { lyrics: None, retry: false };
     if local_lyrics(Path::new(&track.path)).is_some_and(|l| l.synced.is_some()) {
         return nothing;
     }
@@ -1545,27 +1482,15 @@ pub fn upgrade_to_synced(track: &Track, cache_dir: &Path, force: bool) -> Upgrad
     match fetch_synced(track) {
         Ok(Some(found)) => {
             write_cache(cache_dir, &track.id, &Some(found.clone()));
-            Upgrade {
-                lyrics: Some(found),
-                retry: false,
-            }
+            Upgrade { lyrics: Some(found), retry: false }
         }
         Ok(None) => {
-            write_entry_recheck(
-                cache_dir,
-                &track.id,
-                &previous,
-                false,
-                now_secs() + RECHECK_SECS,
-            );
+            write_entry_recheck(cache_dir, &track.id, &previous, false, now_secs() + RECHECK_SECS);
             nothing
         }
         Err(_) => {
             write_entry_recheck(cache_dir, &track.id, &previous, false, 0);
-            Upgrade {
-                lyrics: None,
-                retry: true,
-            }
+            Upgrade { lyrics: None, retry: true }
         }
     }
 }
@@ -1672,14 +1597,8 @@ fn online_lyrics(
     let found = result?.filter(|l| !l.is_empty());
     // Texte sans minutage trouvé pendant une surcharge de LRCLIB : la version synchronisée
     // sera recherchée dès la prochaine passe (upgrade_to_synced), pas dans une semaine.
-    let unsynced = found
-        .as_ref()
-        .is_some_and(|l| l.synced.is_none() && !l.instrumental);
-    let recheck = if unsynced && lrclib_down {
-        0
-    } else {
-        now_secs() + RECHECK_SECS
-    };
+    let unsynced = found.as_ref().is_some_and(|l| l.synced.is_none() && !l.instrumental);
+    let recheck = if unsynced && lrclib_down { 0 } else { now_secs() + RECHECK_SECS };
     write_entry_recheck(cache_dir, &track.id, &found, false, recheck);
     Ok(found)
 }
@@ -1806,31 +1725,19 @@ mod tests {
 
     #[test]
     fn reads_word_by_word_timing_and_cleans_the_text() {
-        let lines = parse_lrc(
-            "[00:10.00]<00:10.00>Il <00:10.40>pleut <00:11.10>encore
-[00:20.00]Sans balise",
-        )
-        .unwrap();
+        let lines = parse_lrc("[00:10.00]<00:10.00>Il <00:10.40>pleut <00:11.10>encore
+[00:20.00]Sans balise").unwrap();
         assert_eq!(lines[0].text, "Il pleut encore");
         let words = lines[0].words.as_ref().unwrap();
-        assert_eq!(
-            words.iter().map(|w| w.time_ms).collect::<Vec<_>>(),
-            vec![10_000, 10_400, 11_100]
-        );
-        assert_eq!(
-            words.iter().map(|w| w.text.as_str()).collect::<String>(),
-            "Il pleut encore"
-        );
+        assert_eq!(words.iter().map(|w| w.time_ms).collect::<Vec<_>>(), vec![10_000, 10_400, 11_100]);
+        assert_eq!(words.iter().map(|w| w.text.as_str()).collect::<String>(), "Il pleut encore");
         assert!(lines[1].words.is_none());
     }
 
     #[test]
     fn word_timing_follows_offset_and_repeated_lines() {
-        let lines = parse_lrc(
-            "[offset:+1000]
-[00:10.00][01:00.00]<00:10.00>Re<00:10.50>frain",
-        )
-        .unwrap();
+        let lines = parse_lrc("[offset:+1000]
+[00:10.00][01:00.00]<00:10.00>Re<00:10.50>frain").unwrap();
         assert_eq!(lines[0].time_ms, 9_000);
         assert_eq!(lines[0].words.as_ref().unwrap()[1].time_ms, 9_500);
         assert_eq!(lines[1].time_ms, 59_000);
@@ -2243,10 +2150,7 @@ mod tests {
 
     #[test]
     fn artist_variants_cover_parenthesised_names() {
-        assert_eq!(
-            artist_variants("(D)Juno"),
-            vec!["(D)Juno", "D Juno", "DJuno"]
-        );
+        assert_eq!(artist_variants("(D)Juno"), vec!["(D)Juno", "D Juno", "DJuno"]);
         assert_eq!(artist_variants("Damso"), vec!["Damso"]);
     }
 
@@ -2256,10 +2160,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let plain = Some(from_text("Juste du texte\nsans minutage", "lyrics.ovh"));
         let synced = Some(from_text("[00:01.00]x", "LRCLIB"));
-        let nothing = Upgrade {
-            lyrics: None,
-            retry: false,
-        };
+        let nothing = Upgrade { lyrics: None, retry: false };
 
         let a = track("A", "Artiste");
         write_cache(dir.path(), &a.id, &synced);

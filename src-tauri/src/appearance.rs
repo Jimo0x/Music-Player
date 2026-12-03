@@ -85,9 +85,7 @@ pub fn read(data_dir: &Path, name: &str) -> Result<Vec<u8>, String> {
         return Err("Nom de fichier invalide.".into());
     }
     let path = custom_dir(data_dir).join(name);
-    let len = std::fs::metadata(&path)
-        .map_err(|_| "Fichier introuvable.".to_string())?
-        .len();
+    let len = std::fs::metadata(&path).map_err(|_| "Fichier introuvable.".to_string())?.len();
     if len > MAX_ASSET_BYTES as u64 {
         return Err("Fichier trop volumineux.".into());
     }

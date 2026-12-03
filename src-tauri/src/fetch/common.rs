@@ -12,22 +12,16 @@ pub const MAX_LOG_CHARS: usize = 12_000;
 
 /// Dossier propre à la tâche, dans `dest_dir` (chemin sans préfixe `\\?\` sous Windows).
 pub fn create_attempt_directory(dest_dir: &Path) -> Result<PathBuf, JobError> {
-    fs::create_dir_all(dest_dir).map_err(|error| {
-        JobError::UnsafePath(format!(
-            "Impossible de préparer le dossier de téléchargement : {error}"
-        ))
-    })?;
-    let root = plain_path(dest_dir.canonicalize().map_err(|error| {
-        JobError::UnsafePath(format!(
-            "Impossible de résoudre le dossier de téléchargement : {error}"
-        ))
-    })?);
+    fs::create_dir_all(dest_dir)
+        .map_err(|error| JobError::UnsafePath(format!("Impossible de préparer le dossier de téléchargement : {error}")))?;
+    let root = plain_path(
+        dest_dir
+            .canonicalize()
+            .map_err(|error| JobError::UnsafePath(format!("Impossible de résoudre le dossier de téléchargement : {error}")))?,
+    );
     let attempt_dir = root.join(uuid::Uuid::new_v4().simple().to_string());
-    fs::create_dir(&attempt_dir).map_err(|error| {
-        JobError::Failed(format!(
-            "Impossible de créer le dossier temporaire du morceau : {error}"
-        ))
-    })?;
+    fs::create_dir(&attempt_dir)
+        .map_err(|error| JobError::Failed(format!("Impossible de créer le dossier temporaire du morceau : {error}")))?;
     Ok(attempt_dir)
 }
 
@@ -35,21 +29,13 @@ pub fn create_attempt_directory(dest_dir: &Path) -> Result<PathBuf, JobError> {
 /// de l'outil) et le renomme sous `file_name`, dans le même dossier. Liens symboliques, fichier
 /// vide ou fichiers multiples refusés.
 pub fn take_output(attempt_dir: &Path, file_name: &str, tool: &str) -> Result<PathBuf, JobError> {
-    let entries = fs::read_dir(attempt_dir).map_err(|error| {
-        JobError::Failed(format!(
-            "Impossible de lire le dossier du morceau : {error}"
-        ))
-    })?;
+    let entries = fs::read_dir(attempt_dir)
+        .map_err(|error| JobError::Failed(format!("Impossible de lire le dossier du morceau : {error}")))?;
     let mut produced: Option<PathBuf> = None;
     for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
+        let Ok(kind) = entry.file_type() else { continue };
         let path = entry.path();
-        let is_mp3 = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
+        let is_mp3 = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
         if kind.is_file() && !kind.is_symlink() && is_mp3 {
             if produced.is_some() {
                 return Err(JobError::Failed(format!("{tool} a créé plusieurs fichiers pour un seul morceau (lien de playlist ? collez-le dans Télécharger pour en faire un morceau par tâche).")));
@@ -59,25 +45,15 @@ pub fn take_output(attempt_dir: &Path, file_name: &str, tool: &str) -> Result<Pa
     }
     let produced = produced.ok_or(JobError::NotFound)?;
     let size = fs::metadata(&produced)
-        .map_err(|error| {
-            JobError::Failed(format!(
-                "Impossible de vérifier le fichier téléchargé : {error}"
-            ))
-        })?
+        .map_err(|error| JobError::Failed(format!("Impossible de vérifier le fichier téléchargé : {error}")))?
         .len();
     if size == 0 {
-        return Err(JobError::Failed(format!(
-            "{tool} a terminé, mais le fichier audio est vide."
-        )));
+        return Err(JobError::Failed(format!("{tool} a terminé, mais le fichier audio est vide.")));
     }
-    let target = safe_output_path(attempt_dir, file_name)
-        .map_err(|error| JobError::UnsafePath(error.to_string()))?;
+    let target = safe_output_path(attempt_dir, file_name).map_err(|error| JobError::UnsafePath(error.to_string()))?;
     if produced != target {
-        fs::rename(&produced, &target).map_err(|error| {
-            JobError::Failed(format!(
-                "Impossible de renommer le fichier téléchargé : {error}"
-            ))
-        })?;
+        fs::rename(&produced, &target)
+            .map_err(|error| JobError::Failed(format!("Impossible de renommer le fichier téléchargé : {error}")))?;
     }
     Ok(target)
 }
@@ -139,10 +115,7 @@ pub fn ytdlp_percent(line: &str) -> Option<f32> {
 
 /// FFmpeg absent : à reconnaître avant « introuvable » (« ffmpeg not found » contient « not found »).
 pub fn ffmpeg_missing(lower_log: &str) -> bool {
-    lower_log.contains("ffmpeg")
-        && (lower_log.contains("not found")
-            || lower_log.contains("not installed")
-            || lower_log.contains("no such file"))
+    lower_log.contains("ffmpeg") && (lower_log.contains("not found") || lower_log.contains("not installed") || lower_log.contains("no such file"))
 }
 
 /// Erreur réseau ou limitation du service (un nouvel essai peut réussir).
@@ -165,24 +138,13 @@ pub fn network_failure(lower_log: &str) -> bool {
 /// environnements, celui qui porte le nom de l'outil d'abord), uv/pipx (`~/.local/bin`) et
 /// les dossiers `Scripts` de Python. Seuls les fichiers existants sont rendus, sans doublon.
 pub fn tool_locations(tool: &str) -> Vec<PathBuf> {
-    let exe = if cfg!(windows) {
-        format!("{tool}.exe")
-    } else {
-        tool.to_owned()
-    };
+    let exe = if cfg!(windows) { format!("{tool}.exe") } else { tool.to_owned() };
     let mut dirs: Vec<PathBuf> = Vec::new();
     let env_dir = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let home = env_dir(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
 
     let mut conda_roots: Vec<PathBuf> = Vec::new();
-    for base in [
-        env_dir("ProgramData"),
-        home.clone(),
-        env_dir("LOCALAPPDATA"),
-    ]
-    .into_iter()
-    .flatten()
-    {
+    for base in [env_dir("ProgramData"), home.clone(), env_dir("LOCALAPPDATA")].into_iter().flatten() {
         for name in ["anaconda3", "miniconda3", "miniforge3", "mambaforge"] {
             conda_roots.push(base.join(name));
         }
@@ -199,22 +161,16 @@ pub fn tool_locations(tool: &str) -> Vec<PathBuf> {
         dirs.push(home.join(".local").join("bin"));
     }
     #[cfg(windows)]
-    for base in [
-        env_dir("APPDATA").map(|d| d.join("Python")),
-        env_dir("LOCALAPPDATA").map(|d| d.join("Programs").join("Python")),
-    ]
-    .into_iter()
-    .flatten()
+    for base in [env_dir("APPDATA").map(|d| d.join("Python")), env_dir("LOCALAPPDATA").map(|d| d.join("Programs").join("Python"))]
+        .into_iter()
+        .flatten()
     {
         if let Ok(entries) = fs::read_dir(&base) {
             dirs.extend(entries.flatten().map(|entry| entry.path().join("Scripts")));
         }
     }
     #[cfg(not(windows))]
-    dirs.extend([
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ]);
+    dirs.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
 
     let mut found: Vec<PathBuf> = Vec::new();
     for candidate in dirs.into_iter().map(|dir| dir.join(&exe)) {
@@ -229,11 +185,7 @@ pub fn tool_locations(tool: &str) -> Vec<PathBuf> {
 /// (`spotdl --download-ffmpeg`, dans `~/.spotdl`).
 pub fn spotdl_ffmpeg() -> Option<PathBuf> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-    let path = PathBuf::from(home).join(".spotdl").join(if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    });
+    let path = PathBuf::from(home).join(".spotdl").join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
     path.is_file().then_some(path)
 }
 
@@ -241,21 +193,13 @@ pub fn spotdl_ffmpeg() -> Option<PathBuf> {
 mod tests {
     use std::fs;
 
-    use super::{
-        create_attempt_directory, take_output, tool_locations, truncate_log, MAX_LOG_CHARS,
-    };
+    use super::{create_attempt_directory, take_output, tool_locations, truncate_log, MAX_LOG_CHARS};
 
     #[test]
     fn lit_le_pourcentage_de_yt_dlp() {
         use super::ytdlp_percent;
-        assert!(
-            ytdlp_percent("[download]  45.3% of    3.45MiB at  1.2MiB/s ETA 00:02")
-                .is_some_and(|p| (p - 0.453).abs() < 1e-4)
-        );
-        assert_eq!(
-            ytdlp_percent("[download] 100% of 3.45MiB in 00:03"),
-            Some(1.0)
-        );
+        assert!(ytdlp_percent("[download]  45.3% of    3.45MiB at  1.2MiB/s ETA 00:02").is_some_and(|p| (p - 0.453).abs() < 1e-4));
+        assert_eq!(ytdlp_percent("[download] 100% of 3.45MiB in 00:03"), Some(1.0));
         assert_eq!(ytdlp_percent("[download] Destination: x.webm"), None);
         assert_eq!(ytdlp_percent("[ExtractAudio] Destination: x.mp3"), None);
     }
@@ -274,12 +218,8 @@ mod tests {
         assert!(!attempt.to_string_lossy().starts_with(r"\\?\"));
         let made = attempt.join("Damso - Bruxelles vie.mp3");
         fs::write(&made, b"ID3audio").expect("faux fichier");
-        let out = take_output(&attempt, "Damso - Bruxelles vie (2017).mp3", "spotDL")
-            .expect("fichier repris");
-        assert_eq!(
-            out.file_name().and_then(|n| n.to_str()),
-            Some("Damso - Bruxelles vie (2017).mp3")
-        );
+        let out = take_output(&attempt, "Damso - Bruxelles vie (2017).mp3", "spotDL").expect("fichier repris");
+        assert_eq!(out.file_name().and_then(|n| n.to_str()), Some("Damso - Bruxelles vie (2017).mp3"));
         assert!(out.is_file() && !made.exists());
     }
 
@@ -287,21 +227,12 @@ mod tests {
     fn refuse_un_fichier_vide_absent_ou_en_double() {
         let root = tempfile::tempdir().expect("dossier");
         let attempt = create_attempt_directory(root.path()).expect("dossier de tâche");
-        assert!(matches!(
-            take_output(&attempt, "x.mp3", "yt-dlp"),
-            Err(JobError::NotFound)
-        ));
+        assert!(matches!(take_output(&attempt, "x.mp3", "yt-dlp"), Err(JobError::NotFound)));
         fs::write(attempt.join("a.mp3"), b"").expect("vide");
-        assert!(matches!(
-            take_output(&attempt, "x.mp3", "yt-dlp"),
-            Err(JobError::Failed(_))
-        ));
+        assert!(matches!(take_output(&attempt, "x.mp3", "yt-dlp"), Err(JobError::Failed(_))));
         fs::write(attempt.join("a.mp3"), b"son").expect("plein");
         fs::write(attempt.join("b.mp3"), b"son").expect("double");
-        assert!(matches!(
-            take_output(&attempt, "x.mp3", "yt-dlp"),
-            Err(JobError::Failed(_))
-        ));
+        assert!(matches!(take_output(&attempt, "x.mp3", "yt-dlp"), Err(JobError::Failed(_))));
     }
 
     #[test]

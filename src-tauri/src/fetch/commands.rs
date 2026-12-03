@@ -49,13 +49,7 @@ fn progress_events(app: &tauri::AppHandle, id: &str) -> crate::fetch::common::Pr
             }
             *last = (value, std::time::Instant::now());
         }
-        let _ = app.emit(
-            PROGRESS_EVENT,
-            JobProgress {
-                id: id.clone(),
-                part,
-            },
-        );
+        let _ = app.emit(PROGRESS_EVENT, JobProgress { id: id.clone(), part });
     })
 }
 
@@ -73,18 +67,9 @@ impl FetchRuntime {
         let path = data_dir.join(QUEUE_FILE);
         let (queue, problem) = match QueueStore::open(&path) {
             Ok(queue) => (queue, None),
-            Err(error) => (
-                QueueStore::empty(&path),
-                Some(format!(
-                    "File de téléchargements illisible, repartie à vide : {error}"
-                )),
-            ),
+            Err(error) => (QueueStore::empty(&path), Some(format!("File de téléchargements illisible, repartie à vide : {error}"))),
         };
-        let runtime = Self {
-            queue: Mutex::new(queue),
-            cancellations: Mutex::new(HashMap::new()),
-            worker_running: AtomicBool::new(false),
-        };
+        let runtime = Self { queue: Mutex::new(queue), cancellations: Mutex::new(HashMap::new()), worker_running: AtomicBool::new(false) };
         (runtime, problem)
     }
 }
@@ -104,20 +89,14 @@ struct JobUpdate<'a> {
 
 #[tauri::command(async)]
 pub fn fetch_availability() -> FetchAvailability {
-    FetchAvailability {
-        spotdl: SpotDlSource.available(),
-        ytdlp: YtDlpSource.available(),
-    }
+    FetchAvailability { spotdl: SpotDlSource.available(), ytdlp: YtDlpSource.available() }
 }
 
 /// Recherche de la page Télécharger : résultats à choisir, rien n'est téléchargé.
 #[tauri::command(async)]
 pub fn fetch_search(query: String) -> Result<Vec<crate::fetch::ytdlp::SearchResult>, String> {
     crate::fetch::ytdlp::search_songs(&query).map_err(|error| match error {
-        JobError::ToolMissing(_) => {
-            "La recherche demande yt-dlp (winget install yt-dlp), puis « Vérifier à nouveau »."
-                .to_owned()
-        }
+        JobError::ToolMissing(_) => "La recherche demande yt-dlp (winget install yt-dlp), puis « Vérifier à nouveau ».".to_owned(),
         JobError::NotFound => "Aucun résultat.".to_owned(),
         other => other.to_string(),
     })
@@ -129,30 +108,18 @@ pub fn fetch_jobs(runtime: tauri::State<'_, Arc<FetchRuntime>>) -> Vec<QueueItem
 }
 
 #[tauri::command]
-pub fn fetch_enqueue(
-    app: tauri::AppHandle,
-    runtime: tauri::State<'_, Arc<FetchRuntime>>,
-    wanted: Vec<Wanted>,
-) -> Result<Vec<String>, String> {
+pub fn fetch_enqueue(app: tauri::AppHandle, runtime: tauri::State<'_, Arc<FetchRuntime>>, wanted: Vec<Wanted>) -> Result<Vec<String>, String> {
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
-    let ids = runtime
-        .queue
-        .locked()
-        .enqueue_many(wanted)
-        .map_err(|error| error.to_string())?;
+    let ids = runtime.queue.locked().enqueue_many(wanted).map_err(|error| error.to_string())?;
     emit_queue(&app, runtime.inner());
     start_worker(app, Arc::clone(runtime.inner()));
     Ok(ids)
 }
 
 #[tauri::command]
-pub fn fetch_cancel(
-    app: tauri::AppHandle,
-    runtime: tauri::State<'_, Arc<FetchRuntime>>,
-    id: String,
-) -> Result<(), String> {
+pub fn fetch_cancel(app: tauri::AppHandle, runtime: tauri::State<'_, Arc<FetchRuntime>>, id: String) -> Result<(), String> {
     let active = runtime.cancellations.locked().get(&id).cloned();
     if let Some(cancel) = active {
         cancel.store(true, Ordering::Relaxed);
@@ -160,17 +127,11 @@ pub fn fetch_cancel(
     }
     {
         let mut queue = runtime.queue.locked();
-        let item = queue
-            .items()
-            .iter()
-            .find(|item| item.id == id)
-            .ok_or_else(|| "Tâche de téléchargement introuvable.".to_owned())?;
+        let item = queue.items().iter().find(|item| item.id == id).ok_or_else(|| "Tâche de téléchargement introuvable.".to_owned())?;
         if item.state != JobState::Queued {
             return Err("Cette tâche ne peut plus être annulée.".to_owned());
         }
-        queue
-            .set_state(&id, JobState::Cancelled, Some("Arrêt demandé.".to_owned()))
-            .map_err(|error| error.to_string())?;
+        queue.set_state(&id, JobState::Cancelled, Some("Arrêt demandé.".to_owned())).map_err(|error| error.to_string())?;
     }
     emit_job(&app, runtime.inner(), &id);
     emit_queue(&app, runtime.inner());
@@ -178,15 +139,8 @@ pub fn fetch_cancel(
 }
 
 #[tauri::command]
-pub fn fetch_clear_finished(
-    app: tauri::AppHandle,
-    runtime: tauri::State<'_, Arc<FetchRuntime>>,
-) -> Result<usize, String> {
-    let removed = runtime
-        .queue
-        .locked()
-        .remove_finished()
-        .map_err(|error| error.to_string())?;
+pub fn fetch_clear_finished(app: tauri::AppHandle, runtime: tauri::State<'_, Arc<FetchRuntime>>) -> Result<usize, String> {
+    let removed = runtime.queue.locked().remove_finished().map_err(|error| error.to_string())?;
     emit_queue(&app, runtime.inner());
     Ok(removed)
 }
@@ -202,11 +156,7 @@ pub fn start_worker(app: tauri::AppHandle, runtime: Arc<FetchRuntime>) {
 fn worker_loop(app: tauri::AppHandle, runtime: Arc<FetchRuntime>) {
     drain_queue(
         &runtime,
-        |id, wanted, cancel| {
-            crate::fetch::common::with_progress(progress_events(&app, id), || {
-                run_job(&app, wanted, cancel)
-            })
-        },
+        |id, wanted, cancel| crate::fetch::common::with_progress(progress_events(&app, id), || run_job(&app, wanted, cancel)),
         |wanted, track| add_imported_track(&app, wanted, track),
         |notice| match notice {
             Notice::Job(id) => emit_job(&app, &runtime, id),
@@ -246,19 +196,14 @@ fn drain_queue(
             if let Err(error) = queue.set_state(&id, JobState::Running, None) {
                 runtime.worker_running.store(false, Ordering::Release);
                 drop(queue);
-                notify(Notice::Error(format!(
-                    "Impossible de démarrer la tâche : {error}"
-                )));
+                notify(Notice::Error(format!("Impossible de démarrer la tâche : {error}")));
                 return;
             }
             (id, wanted)
         };
         let (id, wanted) = next;
         let cancel = Arc::new(AtomicBool::new(false));
-        runtime
-            .cancellations
-            .locked()
-            .insert(id.clone(), Arc::clone(&cancel));
+        runtime.cancellations.locked().insert(id.clone(), Arc::clone(&cancel));
         notify(Notice::Job(&id));
         notify(Notice::Queue);
 
@@ -274,9 +219,7 @@ fn drain_queue(
         runtime.cancellations.locked().remove(&id);
         let saved = runtime.queue.locked().set_state(&id, state, error);
         if let Err(save_error) = saved {
-            notify(Notice::Error(format!(
-                "Impossible d'enregistrer l'état de la tâche : {save_error}"
-            )));
+            notify(Notice::Error(format!("Impossible d'enregistrer l'état de la tâche : {save_error}")));
         }
         notify(Notice::Job(&id));
         notify(Notice::Queue);
@@ -284,59 +227,37 @@ fn drain_queue(
 }
 
 /// spotDL d'abord ; yt-dlp s'il est absent, ne trouve rien ou se trompe de morceau.
-fn run_job(
-    app: &tauri::AppHandle,
-    wanted: &Wanted,
-    cancel: &AtomicBool,
-) -> Result<Track, JobError> {
+fn run_job(app: &tauri::AppHandle, wanted: &Wanted, cancel: &AtomicBool) -> Result<Track, JobError> {
     let root = app
         .state::<AppState>()
         .library_root
         .locked()
         .clone()
-        .ok_or_else(|| {
-            JobError::Failed("Choisissez d'abord le dossier de votre bibliothèque.".to_owned())
-        })?;
+        .ok_or_else(|| JobError::Failed("Choisissez d'abord le dossier de votre bibliothèque.".to_owned()))?;
     let root = PathBuf::from(root);
     // Téléphone : yt-dlp intégré seul ; travail dans les données privées, morceau rangé dans
     // « Musique/Music Player/Téléchargés » (la racine du stockage est interdite d'écriture).
     let (destination, staging) = if cfg!(target_os = "android") {
         let state = app.state::<AppState>();
-        (
-            crate::sharing::downloads_dir(&state),
-            state.data_dir.join(super::import::STAGING_DIR),
-        )
+        (crate::sharing::downloads_dir(&state), state.data_dir.join(super::import::STAGING_DIR))
     } else {
         let staging = root.join(super::import::STAGING_DIR);
         (root, staging)
     };
-    let yt_dlp = |wanted: &Wanted| {
-        super::import::download_and_import_into(
-            &YtDlpSource,
-            wanted,
-            &destination,
-            &staging,
-            cancel,
-        )
-    };
+    let yt_dlp = |wanted: &Wanted| super::import::download_and_import_into(&YtDlpSource, wanted, &destination, &staging, cancel);
     let first = if cfg!(target_os = "android") || wanted.url.is_some() {
         // Téléphone : yt-dlp intégré seul. Lien direct : yt-dlp seul (spotDL ne lit que des
         // liens Spotify, résolus avant la file).
         yt_dlp(wanted)
     } else {
         match download_and_import(&SpotDlSource, wanted, &destination, cancel) {
-            Err(JobError::NotFound | JobError::Failed(_) | JobError::ToolMissing(_))
-                if !cancel.load(Ordering::Relaxed) =>
-            {
-                yt_dlp(wanted)
-            }
+            Err(JobError::NotFound | JobError::Failed(_) | JobError::ToolMissing(_)) if !cancel.load(Ordering::Relaxed) => yt_dlp(wanted),
             other => other,
         }
     };
     // Recherche tapée à l'envers (« Blinding Lights - The Weeknd ») : un essai de plus, titre et
     // artiste inversés, par yt-dlp. L'erreur du premier essai reste celle montrée.
-    let retry = matches!(first, Err(JobError::NotFound | JobError::Failed(_)))
-        && !cancel.load(Ordering::Relaxed);
+    let retry = matches!(first, Err(JobError::NotFound | JobError::Failed(_))) && !cancel.load(Ordering::Relaxed);
     match swapped_search(wanted) {
         Some(swapped) if retry => yt_dlp(&swapped).or(first),
         _ => first,
@@ -347,15 +268,8 @@ fn run_job(
 /// tapé dans Télécharger : ni lien, ni durée connue). Un morceau venu de Spotify a sa durée et
 /// ses champs justes : jamais inversé.
 fn swapped_search(wanted: &Wanted) -> Option<Wanted> {
-    let free_search = wanted.url.is_none()
-        && wanted.duration_secs.is_none()
-        && !wanted.artist.trim().is_empty()
-        && !wanted.title.trim().is_empty();
-    free_search.then(|| Wanted {
-        title: wanted.artist.clone(),
-        artist: wanted.title.clone(),
-        ..wanted.clone()
-    })
+    let free_search = wanted.url.is_none() && wanted.duration_secs.is_none() && !wanted.artist.trim().is_empty() && !wanted.title.trim().is_empty();
+    free_search.then(|| Wanted { title: wanted.artist.clone(), artist: wanted.title.clone(), ..wanted.clone() })
 }
 
 /// Morceau importé : bibliothèque, playlist demandée, cache, puis l'interface prévenue.
@@ -373,12 +287,8 @@ fn add_imported_track(app: &tauri::AppHandle, wanted: &Wanted, track: Track) -> 
         let mut playlists = state.playlists.locked();
         playlists
             .add_tracks(playlist_id, vec![track_id])
-            .map_err(|_| {
-                "Playlist introuvable ; morceau conservé dans la bibliothèque.".to_owned()
-            })?;
-        playlists
-            .save(&state.playlists_path())
-            .map_err(|error| format!("Morceau importé, mais playlist non enregistrée : {error}"))?;
+            .map_err(|_| "Playlist introuvable ; morceau conservé dans la bibliothèque.".to_owned())?;
+        playlists.save(&state.playlists_path()).map_err(|error| format!("Morceau importé, mais playlist non enregistrée : {error}"))?;
     }
     let root = state.library_root.locked().clone();
     if let Some(root) = root {
@@ -392,14 +302,7 @@ fn add_imported_track(app: &tauri::AppHandle, wanted: &Wanted, track: Track) -> 
 fn emit_job(app: &tauri::AppHandle, runtime: &FetchRuntime, id: &str) {
     let queue = runtime.queue.locked();
     if let Some(item) = queue.items().iter().find(|item| item.id == id) {
-        let _ = app.emit(
-            JOB_EVENT,
-            JobUpdate {
-                id: &item.id,
-                state: item.state,
-                error: &item.last_error,
-            },
-        );
+        let _ = app.emit(JOB_EVENT, JobUpdate { id: &item.id, state: item.state, error: &item.last_error });
     }
 }
 
@@ -418,14 +321,7 @@ mod tests {
     use crate::state::Locked;
 
     fn wanted(title: &str) -> Wanted {
-        Wanted {
-            title: title.into(),
-            artist: "Artiste".into(),
-            album: String::new(),
-            duration_secs: None,
-            playlist_id: None,
-            url: None,
-        }
+        Wanted { title: title.into(), artist: "Artiste".into(), album: String::new(), duration_secs: None, playlist_id: None, url: None }
     }
 
     fn track(title: &str) -> Track {
@@ -453,11 +349,7 @@ mod tests {
         let (runtime, problem) = FetchRuntime::open(dir.path());
         assert!(problem.is_none());
         let titles = ["Trouvé", "Introuvable", "Arrêté", "Rangement raté"];
-        runtime
-            .queue
-            .locked()
-            .enqueue_many(titles.iter().map(|t| wanted(t)).collect())
-            .unwrap();
+        runtime.queue.locked().enqueue_many(titles.iter().map(|t| wanted(t)).collect()).unwrap();
         runtime.worker_running.store(true, Ordering::Release);
 
         let imported = Mutex::new(Vec::new());
@@ -493,76 +385,29 @@ mod tests {
         );
 
         let queue = runtime.queue.locked();
-        let state = |title: &str| {
-            queue
-                .items()
-                .iter()
-                .find(|i| i.wanted.title == title)
-                .map(|i| (i.state, i.last_error.clone()))
-        };
+        let state = |title: &str| queue.items().iter().find(|i| i.wanted.title == title).map(|i| (i.state, i.last_error.clone()));
         assert_eq!(state("Trouvé"), Some((JobState::Done, None)));
-        assert!(matches!(
-            state("Introuvable"),
-            Some((JobState::Failed, Some(_)))
-        ));
-        assert!(matches!(
-            state("Arrêté"),
-            Some((JobState::Cancelled, Some(_)))
-        ));
-        assert_eq!(
-            state("Rangement raté"),
-            Some((JobState::Failed, Some("Playlist introuvable.".into())))
-        );
+        assert!(matches!(state("Introuvable"), Some((JobState::Failed, Some(_)))));
+        assert!(matches!(state("Arrêté"), Some((JobState::Cancelled, Some(_)))));
+        assert_eq!(state("Rangement raté"), Some((JobState::Failed, Some("Playlist introuvable.".into()))));
         assert_eq!(*imported.lock().unwrap(), vec!["Trouvé".to_string()]);
         assert!(during_run_cancellable.load(Ordering::Relaxed));
-        assert!(
-            runtime.cancellations.locked().is_empty(),
-            "drapeaux d'arrêt retirés"
-        );
-        assert!(
-            !runtime.worker_running.load(Ordering::Acquire),
-            "fil arrêté, file vide"
-        );
+        assert!(runtime.cancellations.locked().is_empty(), "drapeaux d'arrêt retirés");
+        assert!(!runtime.worker_running.load(Ordering::Acquire), "fil arrêté, file vide");
         // Chaque tâche : départ puis fin, chacun annoncé à l'interface (tâche + file).
         assert_eq!(notices.lock().unwrap().len(), titles.len() * 4);
     }
 
     #[test]
     fn only_a_free_search_is_tried_the_other_way_round() {
-        let typed = Wanted {
-            title: "The Weeknd".into(),
-            artist: "Blinding Lights".into(),
-            album: String::new(),
-            duration_secs: None,
-            playlist_id: Some("p".into()),
-            url: None,
-        };
+        let typed = Wanted { title: "The Weeknd".into(), artist: "Blinding Lights".into(), album: String::new(), duration_secs: None, playlist_id: Some("p".into()), url: None };
         let swapped = super::swapped_search(&typed).expect("recherche libre inversée");
-        assert_eq!(
-            (swapped.title.as_str(), swapped.artist.as_str()),
-            ("Blinding Lights", "The Weeknd")
-        );
-        assert_eq!(
-            swapped.playlist_id.as_deref(),
-            Some("p"),
-            "même playlist de destination"
-        );
+        assert_eq!((swapped.title.as_str(), swapped.artist.as_str()), ("Blinding Lights", "The Weeknd"));
+        assert_eq!(swapped.playlist_id.as_deref(), Some("p"), "même playlist de destination");
         // Venu de Spotify (durée connue), sans artiste, ou lien direct : pas d'essai inversé.
-        assert!(super::swapped_search(&Wanted {
-            duration_secs: Some(200.0),
-            ..typed.clone()
-        })
-        .is_none());
-        assert!(super::swapped_search(&Wanted {
-            artist: " ".into(),
-            ..typed.clone()
-        })
-        .is_none());
-        assert!(super::swapped_search(&Wanted {
-            url: Some("https://x".into()),
-            ..typed
-        })
-        .is_none());
+        assert!(super::swapped_search(&Wanted { duration_secs: Some(200.0), ..typed.clone() }).is_none());
+        assert!(super::swapped_search(&Wanted { artist: " ".into(), ..typed.clone() }).is_none());
+        assert!(super::swapped_search(&Wanted { url: Some("https://x".into()), ..typed }).is_none());
     }
 
     #[test]
@@ -570,12 +415,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (runtime, _) = FetchRuntime::open(dir.path());
         runtime.worker_running.store(true, Ordering::Release);
-        drain_queue(
-            &runtime,
-            |_, _, _| unreachable!("rien à lancer"),
-            |_, _| Ok(()),
-            |_| {},
-        );
+        drain_queue(&runtime, |_, _, _| unreachable!("rien à lancer"), |_, _| Ok(()), |_| {});
         assert!(!runtime.worker_running.load(Ordering::Acquire));
     }
 }

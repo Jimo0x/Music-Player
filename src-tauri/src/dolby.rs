@@ -39,16 +39,11 @@ fn payload(path: &Path) -> std::io::Result<Vec<u8>> {
     while at + 8 <= len {
         file.seek(SeekFrom::Start(at))?;
         file.read_exact(&mut header[..8])?;
-        let mut size = u64::from(u32::from_be_bytes([
-            header[0], header[1], header[2], header[3],
-        ]));
+        let mut size = u64::from(u32::from_be_bytes([header[0], header[1], header[2], header[3]]));
         let mut head = 8u64;
         if size == 1 {
             file.read_exact(&mut header[8..16])?;
-            size = u64::from_be_bytes([
-                header[8], header[9], header[10], header[11], header[12], header[13], header[14],
-                header[15],
-            ]);
+            size = u64::from_be_bytes([header[8], header[9], header[10], header[11], header[12], header[13], header[14], header[15]]);
             head = 16;
         } else if size == 0 {
             size = len - at;
@@ -58,8 +53,7 @@ fn payload(path: &Path) -> std::io::Result<Vec<u8>> {
         }
         if &header[4..8] == b"mdat" {
             let body = (size - head).min(len - at - head);
-            let mut data =
-                vec![0u8; usize::try_from(body).map_err(|_| std::io::ErrorKind::InvalidData)?];
+            let mut data = vec![0u8; usize::try_from(body).map_err(|_| std::io::ErrorKind::InvalidData)?];
             file.read_exact(&mut data)?;
             return Ok(data);
         }
@@ -77,8 +71,7 @@ fn find_frames(data: Vec<u8>) -> Option<Frames> {
     while pos + 8 <= data.len() {
         let chained = parse_header(&data[pos..]).ok().filter(|h| {
             let next = pos + h.frame_bytes;
-            h.frame_bytes > 0
-                && (next >= data.len() || parse_header(&data[next..]).is_ok() || !starts.is_empty())
+            h.frame_bytes > 0 && (next >= data.len() || parse_header(&data[next..]).is_ok() || !starts.is_empty())
         });
         match chained {
             Some(h) => {
@@ -94,21 +87,12 @@ fn find_frames(data: Vec<u8>) -> Option<Frames> {
         }
     }
     let h = first?;
-    Some(Frames {
-        data,
-        starts,
-        sample_rate: h.sample_rate,
-        samples_per_frame: h.samples(),
-    })
+    Some(Frames { data, starts, sample_rate: h.sample_rate, samples_per_frame: h.samples() })
 }
 
 /// Le fichier contient-il un son Dolby lisible ici ?
 pub fn is_dolby(path: &Path) -> bool {
-    crate::ffmpeg::is_dolby_mp4(path)
-        || matches!(
-            crate::ffmpeg::extension_of(path).as_str(),
-            "ac3" | "eac3" | "ec3"
-        )
+    crate::ffmpeg::is_dolby_mp4(path) || matches!(crate::ffmpeg::extension_of(path).as_str(), "ac3" | "eac3" | "ec3")
 }
 
 /// Ramène les voies d'une trame (ordre WAV : G D C LFE Gs Ds) à la stéréo, coefficients
@@ -154,13 +138,7 @@ impl DolbySource {
     pub fn open(path: &Path) -> Result<Self, String> {
         let data = payload(path).map_err(|e| format!("son Dolby illisible ({e})"))?;
         let frames = find_frames(data).ok_or("aucune trame Dolby lisible dans ce fichier")?;
-        let mut source = Self {
-            frames,
-            decoder: Decoder::new(),
-            next: 0,
-            buffer: Vec::new(),
-            read: 0,
-        };
+        let mut source = Self { frames, decoder: Decoder::new(), next: 0, buffer: Vec::new(), read: 0 };
         // Première trame tout de suite : un fichier que le décodeur refuse échoue ici, pas en
         // silence pendant la lecture.
         if !source.refill() {
@@ -180,12 +158,7 @@ impl DolbySource {
                 if d.channels.is_empty() {
                     continue;
                 }
-                to_stereo(
-                    d.header.acmod,
-                    d.header.lfeon,
-                    &d.channels,
-                    &mut self.buffer,
-                );
+                to_stereo(d.header.acmod, d.header.lfeon, &d.channels, &mut self.buffer);
                 if !self.buffer.is_empty() {
                     return true;
                 }
@@ -227,9 +200,7 @@ impl Source for DolbySource {
     }
 
     fn total_duration(&self) -> Option<Duration> {
-        Some(Duration::from_secs_f64(
-            self.total_samples() as f64 / f64::from(self.frames.sample_rate.max(1)),
-        ))
+        Some(Duration::from_secs_f64(self.total_samples() as f64 / f64::from(self.frames.sample_rate.max(1))))
     }
 
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
@@ -281,20 +252,8 @@ mod tests {
         let secs = source.total_duration().unwrap().as_secs_f64();
         assert!((secs - 1.0).abs() < 0.1, "{secs} s");
         let samples: Vec<f32> = source.collect();
-        let energy = |ch: usize| {
-            samples
-                .iter()
-                .skip(ch)
-                .step_by(2)
-                .map(|s| s * s)
-                .sum::<f32>()
-        };
-        assert!(
-            energy(0) > 100.0 * (energy(1) + 1e-6),
-            "gauche {} droite {}",
-            energy(0),
-            energy(1)
-        );
+        let energy = |ch: usize| samples.iter().skip(ch).step_by(2).map(|s| s * s).sum::<f32>();
+        assert!(energy(0) > 100.0 * (energy(1) + 1e-6), "gauche {} droite {}", energy(0), energy(1));
     }
 
     #[test]
