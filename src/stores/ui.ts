@@ -54,6 +54,16 @@ function top(): Entry | null {
  */
 const searchExit = { leaving: false, revived: false };
 
+/**
+ * Fenêtres plein écran posées sur la page (discussion avec un proche…) : chacune ajoute une
+ * entrée à l'historique, et le bouton retour d'Android la ferme d'abord, au lieu de changer la
+ * page cachée derrière (retour testeurs du 03/12 : la discussion restait affichée, et il fallait
+ * appuyer encore jusqu'à quitter l'appli). `skipPop` : entrée retirée par la fenêtre elle-même
+ * (fermée par son bouton), à ignorer quand l'historique la rend.
+ */
+const overlayClosers: Array<() => void> = [];
+let skipPop = false;
+
 function push(kind: Entry, replace = false) {
   try {
     if (replace) window.history.replaceState({ mp: kind }, "");
@@ -167,7 +177,28 @@ export const useUiStore = defineStore("ui", {
     releaseBack() {
       this.overlayBack = null;
     },
+    /** Une fenêtre plein écran s'ouvre : le bouton retour la fermera (par `close`). */
+    openOverlay(close: () => void) {
+      overlayClosers.push(close);
+      push(this.nowPlayingOpen ? "np" : "route");
+    },
+    /** La fenêtre s'est fermée d'elle-même (son bouton) : son entrée d'historique est retirée. */
+    dropOverlay() {
+      if (!overlayClosers.length) return;
+      overlayClosers.pop();
+      skipPop = true;
+      window.history.back();
+    },
     onPopState() {
+      if (skipPop) {
+        skipPop = false;
+        return;
+      }
+      const closeOverlay = overlayClosers.pop();
+      if (closeOverlay) {
+        closeOverlay();
+        return;
+      }
       if (this.overlayBack) {
         // Retour d'Android en mode baladeur : MENU, et l'entrée consommée est remise.
         this.overlayBack();
