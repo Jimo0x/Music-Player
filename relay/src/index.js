@@ -102,7 +102,7 @@ async function sha256(text) {
 // Sans la clé de compte de service (secret Wrangler FCM_SERVICE_ACCOUNT), ces fonctions ne
 // font rien : la vérification périodique (ProchesService, appli Android) reste le seul moyen
 // de recevoir un message appli fermée, comme avant.
-const FCM_TOKEN = /^[A-Za-z0-9_:.\-]{50,400}$/;
+const FCM_TOKEN = /^[A-Za-z0-9_:.-]{50,400}$/;
 /** Appareils liés au plus par profil (comme MAX_FRIENDS, pour ne pas faire grossir le stockage
  * d'un profil sans limite). */
 const MAX_FCM_TOKENS = 10;
@@ -438,6 +438,20 @@ export class Profil {
     if (refuses.length) await this.state.storage.put("fcm", jetons.filter((j) => !refuses.includes(j.jeton)));
   }
 
+  /** Nom affiché dans la notification : la carte publique de l'expéditeur (jamais le contenu,
+   * chiffré de bout en bout, que le relais ne peut pas lire). */
+  async pousserMot(de) {
+    const carte = await profile(this.env, de).fetch(new Request(`https://profil/v1/profil/${de}/carte`));
+    const nom = carte.ok ? (await carte.json())?.nom : null;
+    await this.pousser("Nouveau message", `${nom || "Un proche"} vous a écrit.`);
+  }
+
+  /** La notification part après la réponse : son échec (Google indisponible, carte introuvable)
+   * ne doit jamais faire croire à l'appli que le message, déjà rangé, n'est pas parti. */
+  notifier(tache) {
+    this.state.waitUntil(tache.catch((erreur) => console.error("Notification non envoyée :", erreur)));
+  }
+
   async owner(secret) {
     const hash = await this.state.storage.get("secret");
     const ok = !!hash && SECRET.test(secret ?? "") && hash === (await sha256(secret));
@@ -578,11 +592,7 @@ export class Profil {
           const entry = { type: "mot", de: body.de, texte, piece, chiffre, at: Date.now() };
           await this.toInbox(entry, MAX_WORDS);
           await this.toJournal(entry);
-          // Nom affiché dans la notification : la carte publique de l'expéditeur (jamais le
-          // contenu, chiffré de bout en bout, que le relais ne peut pas lire).
-          const carte = await profile(this.env, body.de).fetch(new Request(`https://profil/v1/profil/${body.de}/carte`));
-          const nom = carte.ok ? (await carte.json())?.nom : null;
-          await this.pousser("Nouveau message", `${nom || "Un proche"} vous a écrit.`);
+          this.notifier(this.pousserMot(body.de));
           return json({ ok: true });
         }
         if (!["demande", "accord", "retrait"].includes(body.type)) return json({ erreur: "Message inconnu" }, 400);
@@ -605,8 +615,8 @@ export class Profil {
         };
         await this.toInbox(entry, MAX_INBOX, (m) => !(m.de === body.de && m.type === body.type));
         await this.toJournal(entry);
-        if (body.type === "demande") await this.pousser("Demande de proche", `${entry.nom || "Quelqu'un"} souhaite devenir proche.`);
-        if (body.type === "accord") await this.pousser("Proche accepté", `${entry.nom || "Quelqu'un"} a accepté votre demande.`);
+        if (body.type === "demande") this.notifier(this.pousser("Demande de proche", `${entry.nom || "Quelqu'un"} souhaite devenir proche.`));
+        if (body.type === "accord") this.notifier(this.pousser("Proche accepté", `${entry.nom || "Quelqu'un"} a accepté votre demande.`));
         return json({ ok: true });
       }
       // Jeton FCM d'un appareil lié : enregistré (ou renouvelé) pour recevoir les push de ce
