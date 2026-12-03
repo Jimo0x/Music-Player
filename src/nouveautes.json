@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.16.2",
+    "date": "2026-12-04",
+    "items": [
+      "Écran verrouillé (Android) : glisser vers le haut ramène l'écran de verrouillage de ton téléphone, où tu déverrouilles comme d'habitude, au lieu d'ouvrir directement l'accueil.",
+      "Écran verrouillé (Android) : un appui sur la pochette ouvre les paroles et la pochette se range dans la barre du haut ; un appui sur la petite pochette la fait grandir en plein écran."
+    ]
+  },
+  {
     "version": "0.16.1",
     "date": "2026-12-03",
     "items": [
