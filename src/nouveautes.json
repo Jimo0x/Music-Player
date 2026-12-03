@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.16.1",
+    "date": "2026-12-03",
+    "items": [
+      "Story de ton écoute : ton ticket de caisse se télécharge en image, prêt à partager.",
+      "Démarrage plus léger : les écrans qu'on ouvre moins souvent (Réglages, Apparence, Mon écoute…) ne se chargent qu'au moment où tu les ouvres."
+    ]
+  },
+  {
     "version": "0.16.0",
     "date": "2026-12-02",
     "items": [
