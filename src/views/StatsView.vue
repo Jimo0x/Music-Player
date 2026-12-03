@@ -15,37 +15,55 @@ const player = usePlayerStore();
 const ui = useUiStore();
 
 const today = new Date();
-const kind = ref<"month" | "year">("month");
+const kind = ref<"month" | "year" | "all">("month");
 const period = ref<Period>({ kind: "month", year: today.getFullYear(), month: today.getMonth() });
 const story = ref(false);
 
 onMounted(() => void listening.load());
 
-function setKind(k: "month" | "year") {
+/** Année de la période affichée (l'année en cours pour « depuis le début »). */
+const shownYear = (p: Period) => (p.kind === "all" ? today.getFullYear() : p.year);
+function setKind(k: "month" | "year" | "all") {
   kind.value = k;
-  const p = period.value;
-  period.value = k === "year" ? { kind: "year", year: p.year } : { kind: "month", year: p.year, month: p.year === today.getFullYear() ? today.getMonth() : 11 };
+  const y = shownYear(period.value);
+  period.value = k === "all" ? { kind: "all" } : k === "year" ? { kind: "year", year: y } : { kind: "month", year: y, month: y === today.getFullYear() ? today.getMonth() : 11 };
 }
 
 const recap = computed(() => buildRecap(listening.music, period.value));
 const isCurrent = computed(() => {
   const p = period.value;
+  if (p.kind === "all") return true;
   return p.kind === "year" ? p.year >= today.getFullYear() : p.year > today.getFullYear() || (p.year === today.getFullYear() && p.month >= today.getMonth());
 });
 const canGoBack = computed(() => {
   const since = listening.since;
   if (!since) return false;
   const p = period.value;
+  if (p.kind === "all") return false;
   return p.kind === "year" ? p.year > since.getFullYear() : p.year > since.getFullYear() || (p.year === since.getFullYear() && p.month > since.getMonth());
 });
 const change = computed(() => evolution(recap.value));
 const previousLabel = computed(() => {
   const p = previousPeriod(period.value);
-  return p.kind === "year" ? String(p.year) : monthName(p.month);
+  return p.kind === "all" ? "" : p.kind === "year" ? String(p.year) : monthName(p.month);
 });
 const maxTimeline = computed(() => Math.max(1, ...recap.value.timeline));
 const maxHour = computed(() => Math.max(1, ...recap.value.byHour));
-const timelineLabels = computed(() => (period.value.kind === "year" ? Array.from({ length: 12 }, (_, i) => monthName(i).slice(0, 3)) : recap.value.timeline.map((_, i) => String(i + 1))));
+const timelineLabels = computed(() => {
+  const p = period.value;
+  if (p.kind === "year") return Array.from({ length: 12 }, (_, i) => monthName(i).slice(0, 3));
+  if (p.kind === "all") return recap.value.timeline.map((_, i) => String(recap.value.timelineStart + i));
+  return recap.value.timeline.map((_, i) => String(i + 1));
+});
+const title = computed(() => {
+  const p = period.value;
+  if (p.kind === "all") return "Depuis le début";
+  return p.kind === "year" ? `Mon année ${p.year}` : `${monthName(p.month).replace(/^./, (c) => c.toUpperCase())} ${p.year}`;
+});
+const storyLabel = computed(() => {
+  const p = period.value;
+  return p.kind === "all" ? "Revivre toute mon histoire" : p.kind === "year" ? `Revivre mon année ${p.year}` : "Revivre ce mois en story";
+});
 const empty = computed(() => listening.loaded && recap.value.totalSecs < 60);
 
 const track = (r: Ranked) => library.byId(r.trackId) ?? null;
@@ -60,15 +78,18 @@ function playTop() {
     <header class="top">
       <div>
         <p class="eyebrow">Mon écoute</p>
-        <h1 class="page-title">{{ period.kind === "year" ? `Mon année ${period.year}` : `${monthName(period.month).replace(/^./, (c) => c.toUpperCase())} ${period.year}` }}</h1>
+        <h1 class="page-title">{{ title }}</h1>
       </div>
       <div class="controls">
         <div class="seg" role="group" aria-label="Période">
           <button type="button" :class="{ on: kind === 'month' }" @click="setKind('month')">Mois</button>
           <button type="button" :class="{ on: kind === 'year' }" @click="setKind('year')">Année</button>
+          <button type="button" :class="{ on: kind === 'all' }" @click="setKind('all')">Depuis le début</button>
         </div>
-        <button type="button" class="icon-btn" aria-label="Période précédente" :disabled="!canGoBack" @click="period = previousPeriod(period)"><Icon name="prev" :size="15" /></button>
-        <button type="button" class="icon-btn" aria-label="Période suivante" :disabled="isCurrent" @click="period = nextPeriod(period)"><Icon name="next" :size="15" /></button>
+        <template v-if="period.kind !== 'all'">
+          <button type="button" class="icon-btn" aria-label="Période précédente" :disabled="!canGoBack" @click="period = previousPeriod(period)"><Icon name="prev" :size="15" /></button>
+          <button type="button" class="icon-btn" aria-label="Période suivante" :disabled="isCurrent" @click="period = nextPeriod(period)"><Icon name="next" :size="15" /></button>
+        </template>
       </div>
     </header>
 
@@ -100,16 +121,16 @@ function playTop() {
           <div><strong>{{ recap.activeDays }}</strong><span>jours en musique</span></div>
         </div>
         <button type="button" class="pill pill-accent story-btn" @click="story = true">
-          <Icon name="sparkle" :size="16" /> {{ period.kind === "year" ? `Revivre mon année ${period.year}` : "Revivre ce mois en story" }}
+          <Icon name="sparkle" :size="16" /> {{ storyLabel }}
         </button>
       </section>
 
       <section class="card">
-        <h2>{{ period.kind === "year" ? "Mois par mois" : "Jour par jour" }}</h2>
+        <h2>{{ period.kind === "all" ? "Année après année" : period.kind === "year" ? "Mois par mois" : "Jour par jour" }}</h2>
         <div class="timeline" :class="period.kind">
           <div v-for="(secs, i) in recap.timeline" :key="i" class="bar-col" :title="`${timelineLabels[i]} : ${formatListening(secs)}`">
             <span class="bar" :style="{ height: `${Math.max(secs ? 4 : 0, (secs / maxTimeline) * 100)}%` }" />
-            <span v-if="period.kind === 'year' || i % 5 === 0 || i === recap.timeline.length - 1" class="tick">{{ timelineLabels[i] }}</span>
+            <span v-if="period.kind !== 'month' || i % 5 === 0 || i === recap.timeline.length - 1" class="tick">{{ timelineLabels[i] }}</span>
           </div>
         </div>
       </section>
@@ -302,6 +323,14 @@ function playTop() {
   height: 100%;
   display: flex;
   align-items: flex-end;
+}
+/* Depuis le début : une barre par année, souvent peu nombreuses : pas de barres géantes. */
+.timeline.all {
+  justify-content: center;
+  gap: 12px;
+}
+.timeline.all .bar-col {
+  max-width: 64px;
 }
 .bar {
   width: 100%;

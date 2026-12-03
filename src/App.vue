@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { api, onAlignEvents, onScanEvents, onShareEvents } from "@/lib/api";
 import { shareSummary } from "@/lib/shareSummary";
@@ -26,15 +26,11 @@ import Icon from "@/components/Icon.vue";
 import MobileBar from "@/components/MobileBar.vue";
 import MobileTop from "@/components/MobileTop.vue";
 import NowPlaying from "@/components/NowPlaying.vue";
-import Baladeur from "@/components/Baladeur.vue";
 import AddToPlaylists from "@/components/AddToPlaylists.vue";
 import SelectionBar from "@/components/SelectionBar.vue";
 import { useBaladeurStore } from "@/stores/baladeur";
 import LyricsSearch from "@/components/LyricsSearch.vue";
 import LyricsShare from "@/components/LyricsShare.vue";
-import ProfileView from "@/views/ProfileView.vue";
-import DevicesView from "@/views/DevicesView.vue";
-import SharedView from "@/views/SharedView.vue";
 import DevicesNotice from "@/components/DevicesNotice.vue";
 import { setBanner } from "@/lib/alerts";
 import PlaylistDialog from "@/components/PlaylistDialog.vue";
@@ -54,12 +50,6 @@ import AlbumDetail from "@/views/AlbumDetail.vue";
 import AlbumsView from "@/views/AlbumsView.vue";
 import ArtistsView from "@/views/ArtistsView.vue";
 import FavoritesView from "@/views/FavoritesView.vue";
-import VoicesView from "@/views/VoicesView.vue";
-import DuplicatesView from "@/views/DuplicatesView.vue";
-import FriendsView from "@/views/FriendsView.vue";
-import SpotifyImportView from "@/views/SpotifyImportView.vue";
-import DownloadView from "@/views/DownloadView.vue";
-import AvisView from "@/views/AvisView.vue";
 import { useAvisStore } from "@/stores/avis";
 import { useFriendsStore } from "@/stores/friends";
 import { parseLink, useSyncStore } from "@/stores/sync";
@@ -67,10 +57,24 @@ import PlaylistView from "@/views/PlaylistView.vue";
 import PlaylistsView from "@/views/PlaylistsView.vue";
 import RecentView from "@/views/RecentView.vue";
 import SearchView from "@/views/SearchView.vue";
-import SettingsView from "@/views/SettingsView.vue";
-import AppearanceView from "@/views/AppearanceView.vue";
 import SongsView from "@/views/SongsView.vue";
-import StatsView from "@/views/StatsView.vue";
+
+// Écrans ouverts plus rarement : chargés à leur première ouverture (fichiers séparés), pour un
+// démarrage plus léger. Les écrans d'usage courant (accueil, morceaux, albums, artistes,
+// playlists, recherche) restent chargés tout de suite.
+const ProfileView = defineAsyncComponent(() => import("@/views/ProfileView.vue"));
+const DevicesView = defineAsyncComponent(() => import("@/views/DevicesView.vue"));
+const SharedView = defineAsyncComponent(() => import("@/views/SharedView.vue"));
+const VoicesView = defineAsyncComponent(() => import("@/views/VoicesView.vue"));
+const DuplicatesView = defineAsyncComponent(() => import("@/views/DuplicatesView.vue"));
+const FriendsView = defineAsyncComponent(() => import("@/views/FriendsView.vue"));
+const SpotifyImportView = defineAsyncComponent(() => import("@/views/SpotifyImportView.vue"));
+const DownloadView = defineAsyncComponent(() => import("@/views/DownloadView.vue"));
+const AvisView = defineAsyncComponent(() => import("@/views/AvisView.vue"));
+const SettingsView = defineAsyncComponent(() => import("@/views/SettingsView.vue"));
+const AppearanceView = defineAsyncComponent(() => import("@/views/AppearanceView.vue"));
+const StatsView = defineAsyncComponent(() => import("@/views/StatsView.vue"));
+const Baladeur = defineAsyncComponent(() => import("@/components/Baladeur.vue"));
 
 const library = useLibraryStore();
 const player = usePlayerStore();
