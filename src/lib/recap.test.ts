@@ -71,6 +71,35 @@ describe("rétrospective", () => {
     expect(r.topArtists.map((a) => a.label)).toEqual(["X"]);
   });
 
+  it("depuis le début : tout l'historique, une barre par année, sans comparaison", () => {
+    const r = buildRecap(
+      [listen("a", "Nayte", new Date(2024, 5, 1)), listen("b", "Damso", new Date(2026, 9, 3), 600), listen("b", "Damso", new Date(2026, 9, 4), 600)],
+      { kind: "all" },
+    );
+    expect(r.label).toBe("depuis le début");
+    expect(r.totalSecs).toBe(1380);
+    expect(r.timelineStart).toBe(2024);
+    expect(r.timeline).toHaveLength(new Date().getFullYear() - 2024 + 1);
+    expect(r.timeline[0]).toBe(180);
+    expect(r.timeline[2]).toBe(1200);
+    expect(r.firstListen?.track_id).toBe("a");
+    expect(evolution(r)).toBeNull();
+    expect(previousPeriod({ kind: "all" })).toEqual({ kind: "all" });
+  });
+
+  it("fidèle ou curieux : part des 5 artistes préférés dans l'écoute", () => {
+    const loyal = buildRecap(
+      [listen("a", "A", oct(1), 3000), ...["B", "C", "D", "E", "F", "G"].map((x, i) => listen(x, x, oct(2 + i), 100))],
+      { kind: "month", year: 2026, month: 9 },
+    );
+    expect(loyal.loyalty).toBeCloseTo(3400 / 3600, 5);
+    const curious = buildRecap(
+      Array.from({ length: 20 }, (_, i) => listen(String(i), `Artiste ${i}`, oct(1 + i), 100)),
+      { kind: "month", year: 2026, month: 9 },
+    );
+    expect(curious.loyalty).toBeCloseTo(0.25, 5);
+  });
+
   it("formate les durées et reconnaît une écoute complète", () => {
     expect(formatListening(47 * 60)).toBe("47 min");
     expect(formatListening(12 * 3600 + 5 * 60)).toBe("12 h 05");

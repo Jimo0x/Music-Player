@@ -367,6 +367,18 @@ impl Engine {
                 if let Some(p) = &self.player {
                     p.play();
                     status.locked().is_paused = false;
+                } else {
+                    // Plus de lecteur alors qu'un morceau est affiché (sortie rouverte sans
+                    // lui, erreur du décodeur) : « Lecture » le recharge là où il en était, au
+                    // lieu de ne rien faire (retour testeurs du 30/11, 0.15.0).
+                    let point = reload_point(&status.locked());
+                    if let Some((path, at)) = point {
+                        let volume = self.volume;
+                        self.handle(AudioCommand::Play(path, volume, None), status);
+                        if at > 0.5 {
+                            self.handle(AudioCommand::Seek(Duration::from_secs_f64(at)), status);
+                        }
+                    }
                 }
             }
             AudioCommand::Stop => {
@@ -526,7 +538,50 @@ struct Resume {
     volume: f32,
 }
 
+/// Morceau à recharger quand « Lecture » ne trouve plus de lecteur : son chemin et la position
+/// où il en était, ou `None` si rien n'est affiché (ou s'il est fini).
+fn reload_point(st: &AudioStatus) -> Option<(String, f64)> {
+    if st.finished {
+        return None;
+    }
+    st.current_path
+        .clone()
+        .map(|path| (path, st.position_secs.max(0.0)))
+}
+
 impl Resume {
+    /// Commande reçue pendant que la sortie audio est fermée (coupée par le système, en attente
+    /// de réouverture) : retenue pour la reprise, au lieu d'être perdue. Renvoie `true` si la
+    /// personne attend une réaction tout de suite (la réouverture est alors retentée sans
+    /// attendre le prochain essai).
+    fn apply(&mut self, cmd: &AudioCommand) -> bool {
+        match cmd {
+            AudioCommand::Pause => {
+                self.paused = true;
+                false
+            }
+            AudioCommand::Resume => {
+                self.paused = false;
+                true
+            }
+            AudioCommand::Seek(pos) => {
+                self.position = *pos;
+                true
+            }
+            AudioCommand::SetVolume(v) => {
+                self.volume = *v;
+                false
+            }
+            AudioCommand::Stop => {
+                self.path = None;
+                self.paused = true;
+                self.position = Duration::ZERO;
+                false
+            }
+            AudioCommand::Play(..) => false,
+        }
+    }
+
     fn of(engine: &Engine, status: &Mutex<AudioStatus>) -> Self {
         let st = status.locked();
         Self {
@@ -585,10 +640,33 @@ fn audio_thread_main(
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(cmd) => {
                 if engine.is_none() {
+                    // Sortie fermée en attente de réouverture : la commande (lecture, pause,
+                    // saut…) est retenue pour la reprise au lieu d'être perdue, et une
+                    // demande de lecture relance la réouverture tout de suite. Avant, « Lecture »
+                    // ne faisait rien tant que la sortie n'était pas rouverte (retour du 30/11).
+                    if let Some(pending) = watch.pending.as_mut() {
+                        if pending.apply(&cmd) {
+                            watch.last_reopen = None;
+                        }
+                        match &cmd {
+                            AudioCommand::Pause => status.locked().is_paused = true,
+                            AudioCommand::Resume => status.locked().is_paused = false,
+                            AudioCommand::Stop => {
+                                let mut st = status.locked();
+                                st.current_path = None;
+                                st.is_paused = true;
+                                st.position_secs = 0.0;
+                                st.measured_at = None;
+                            }
+                            _ => {}
+                        }
+                    }
                     if let AudioCommand::Play(_, _, reply) = &cmd {
                         match new_engine(&eq_gains) {
                             Ok(e) => {
                                 engine = Some(e);
+                                // Nouveau morceau demandé : l'ancienne reprise n'a plus lieu.
+                                watch.pending = None;
                                 status.locked().device_error = None;
                             }
                             Err(e) => {
@@ -758,5 +836,55 @@ mod tests {
         let path = dir.path().join("casse.m4a");
         std::fs::write(&path, b"ceci n'est pas un m4a").unwrap();
         assert!(open_decoder(path.to_str().unwrap()).is_err());
+    }
+
+    fn paused_resume() -> Resume {
+        Resume {
+            path: Some("/musique/son.m4a".into()),
+            position: Duration::from_secs(92),
+            paused: true,
+            volume: 0.8,
+        }
+    }
+
+    #[test]
+    fn play_pressed_while_the_output_is_closed_is_kept_and_reopens_at_once() {
+        // Sortie coupée par le téléphone pendant la pause : « Lecture » ne doit plus être
+        // perdue (retour du 30/11) ; la reprise se fera en lecture, au même endroit.
+        let mut pending = paused_resume();
+        assert!(pending.apply(&AudioCommand::Resume));
+        assert!(!pending.paused);
+        assert_eq!(pending.position, Duration::from_secs(92));
+        assert_eq!(pending.path.as_deref(), Some("/musique/son.m4a"));
+    }
+
+    #[test]
+    fn other_commands_while_the_output_is_closed_update_the_resume_point() {
+        let mut pending = paused_resume();
+        pending.apply(&AudioCommand::Resume);
+        assert!(!pending.apply(&AudioCommand::Pause));
+        assert!(pending.paused);
+        assert!(pending.apply(&AudioCommand::Seek(Duration::from_secs(10))));
+        assert_eq!(pending.position, Duration::from_secs(10));
+        assert!(!pending.apply(&AudioCommand::SetVolume(0.3)));
+        assert_eq!(pending.volume, 0.3);
+        assert!(!pending.apply(&AudioCommand::Stop));
+        assert!(pending.path.is_none());
+    }
+
+    #[test]
+    fn play_without_a_player_reloads_the_displayed_track_where_it_was() {
+        let mut st = AudioStatus {
+            current_path: Some("/musique/son.m4a".into()),
+            is_paused: true,
+            position_secs: 92.5,
+            ..Default::default()
+        };
+        assert_eq!(reload_point(&st), Some(("/musique/son.m4a".into(), 92.5)));
+        st.finished = true;
+        assert_eq!(reload_point(&st), None);
+        st.finished = false;
+        st.current_path = None;
+        assert_eq!(reload_point(&st), None);
     }
 }

@@ -5,7 +5,7 @@ import Icon from "@/components/Icon.vue";
 import { coverUrl } from "@/lib/covers";
 import { css, paletteFromImage, type Palette } from "@/lib/palette";
 import { formatListening, minutesLabel, monthName, type Ranked, type Recap } from "@/lib/recap";
-import { drawRecapCard } from "@/lib/recapCard";
+import { drawReceiptCard, drawRecapCard } from "@/lib/recapCard";
 import { shareCanvas } from "@/lib/shareCard";
 import { useLibraryStore } from "@/stores/library";
 import { usePlayerStore } from "@/stores/player";
@@ -34,15 +34,28 @@ function dayLabel(date: Date, withWeekday = false): string {
   return `${weekday}${day} ${monthName(date.getMonth())}`;
 }
 const year = computed(() => r.value.period.kind === "year");
+/** « Depuis le début » : tout l'historique, une barre par année. */
+const all = computed(() => r.value.period.kind === "all");
+const periodYear = computed(() => (r.value.period.kind === "all" ? 0 : r.value.period.year));
 const monthIndex = computed(() => (r.value.period.kind === "month" ? r.value.period.month : 0));
 const top = (list: Ranked[]) => list[0] ?? null;
 const track = (x: Ranked | null) => (x ? (library.byId(x.trackId) ?? null) : null);
 
 const slides = computed(() => {
-  const list = ["intro", "minutes", year.value ? "months" : "days"];
+  const list = ["intro"];
+  if (r.value.firstListen) list.push("first");
+  // Petit jeu avant de dévoiler le total (à partir d'une demi-heure d'écoute).
+  if (r.value.totalSecs >= 1800) list.push("guess");
+  list.push("minutes");
+  // Année après année seulement s'il y a plusieurs années (sinon elle répète le total).
+  if (all.value) {
+    if (r.value.timeline.length >= 2) list.push("years");
+  } else list.push(year.value ? "months" : "days");
   if (r.value.topGenres.length >= 2) list.push("genre");
   if (r.value.topArtists.length) list.push("artist", "artists");
+  if (r.value.artistCount >= 6) list.push("loyalty");
   if (r.value.topTracks.length) list.push("track", "tracks");
+  if (r.value.topTracks.length >= 3) list.push("receipt");
   if (r.value.obsession) list.push("obsession");
   list.push("clock");
   if (r.value.longestStreak && r.value.longestStreak.days >= 3) list.push("streak");
@@ -102,7 +115,9 @@ let last = performance.now();
 function loop(now: number) {
   const dt = now - last;
   last = now;
-  if (!paused.value && current.value !== "summary" && !document.hidden) {
+  // La carte finale et le jeu (tant qu'il n'a pas de réponse) attendent la personne.
+  const waiting = current.value === "summary" || (current.value === "guess" && guessed.value === null) || savingReceipt.value;
+  if (!paused.value && !waiting && !document.hidden) {
     elapsed.value += dt;
     if (elapsed.value >= SLIDE_MS) next();
   }
@@ -148,6 +163,7 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(frame);
   cancelAnimationFrame(counterFrame);
   clearTimeout(holdTimer);
+  clearTimeout(guessTimer);
   window.removeEventListener("keydown", onKey);
 });
 
@@ -175,7 +191,58 @@ const maxTimeline = computed(() => Math.max(1, ...timeline.value));
 const maxHour = computed(() => Math.max(1, ...r.value.byHour));
 const peakHour = computed(() => r.value.byHour.indexOf(Math.max(...r.value.byHour)));
 const fullDays = computed(() => r.value.totalSecs / 86400);
-const subject = computed(() => (year.value ? `cette année` : `en ${monthName((r.value.period as { month: number }).month)}`));
+const subject = computed(() => (all.value ? "depuis le début" : year.value ? `cette année` : `en ${monthName((r.value.period as { month: number }).month)}`));
+
+// Premier son de la période (comme le « premier morceau de l'année » des bilans annuels).
+const firstTrack = computed(() => (r.value.firstListen ? (library.byId(r.value.firstListen.track_id) ?? null) : null));
+const firstDate = computed(() => (r.value.firstListen ? new Date(r.value.firstListen.started * 1000) : new Date()));
+
+// Jeu « Devine » : trois réponses, la vraie et deux leurres, avant le dévoilement.
+const realMinutes = computed(() => Math.round(r.value.totalSecs / 60));
+const guessChoices = computed(() => {
+  const m = realMinutes.value;
+  const low = Math.max(1, Math.round(m * 0.55));
+  const high = Math.max(low + 2, Math.round(m * 1.7));
+  const values = [...new Set([m, low, high])];
+  // Ordre stable mais pas toujours le même : décalé selon le total.
+  const shift = m % values.length;
+  return [...values.slice(shift), ...values.slice(0, shift)];
+});
+const guessed = ref<number | null>(null);
+let guessTimer: ReturnType<typeof setTimeout> | undefined;
+function guess(value: number) {
+  if (guessed.value !== null) return;
+  guessed.value = value;
+  clearTimeout(guessTimer);
+  guessTimer = setTimeout(next, 1800);
+}
+const guessVerdict = computed(() => {
+  const g = guessed.value;
+  if (g === null) return "";
+  if (g === realMinutes.value) return "Bien vu ! Tu te connais par cœur.";
+  return g < realMinutes.value ? "Raté : tu as écouté bien plus que ça." : "Raté : un peu moins que ça, en vérité.";
+});
+
+// Année par année (« depuis le début ») : la plus musicale.
+const bestYear = computed(() => {
+  const t = r.value.timeline;
+  const i = t.indexOf(Math.max(...t));
+  return { year: r.value.timelineStart + i, secs: t[i] ?? 0 };
+});
+
+// Fidèle ou curieux : part des 5 artistes préférés dans le temps d'écoute.
+const loyaltyPct = computed(() => Math.round(r.value.loyalty * 100));
+const loyaltyTitle = computed(() => (r.value.loyalty >= 0.6 ? "Fidèle" : r.value.loyalty <= 0.35 ? "Curieux" : "Entre les deux"));
+const loyaltyText = computed(() =>
+  r.value.loyalty >= 0.6
+    ? "Tu as ton cercle d'artistes, et tu y tiens."
+    : r.value.loyalty <= 0.35
+      ? "Tu butines : ton écoute se partage entre beaucoup d'artistes."
+      : "Quelques artistes fétiches, et de la place pour la découverte.",
+);
+
+// Ticket de caisse : les morceaux en détail, minutes comprises.
+const receiptDate = new Date().toLocaleDateString("fr-FR");
 
 const saving = ref(false);
 async function saveCard() {
@@ -190,6 +257,22 @@ async function saveCard() {
     saving.value = false;
   }
 }
+
+/** Le ticket en image (enregistré sur ordinateur, feuille de partage sur téléphone). */
+const savingReceipt = ref(false);
+async function saveReceipt() {
+  if (savingReceipt.value) return;
+  savingReceipt.value = true;
+  try {
+    const canvas = await drawReceiptCard(r.value, palette.value, receiptDate);
+    const problem = await shareCanvas(canvas, `Mon ticket ${r.value.label}`);
+    if (problem) ui.notify(problem);
+  } catch (e) {
+    ui.notify(`Enregistrement impossible : ${String(e)}`);
+  } finally {
+    savingReceipt.value = false;
+  }
+}
 </script>
 
 <template>
@@ -201,18 +284,46 @@ async function saveCard() {
         <span v-for="(s, i) in slides" :key="s"><b :style="{ width: i < index ? '100%' : i === index ? `${Math.min(100, (elapsed / SLIDE_MS) * 100)}%` : '0%' }" /></span>
       </div>
       <div class="chrome">
-        <span class="brand">{{ year ? `Ton année ${r.period.year}` : `Ton mois de ${monthName(monthIndex)}` }}</span>
+        <span class="brand">{{ all ? "Toute ton histoire" : year ? `Ton année ${periodYear}` : `Ton mois de ${monthName(monthIndex)}` }}</span>
         <button type="button" class="close" aria-label="Fermer" @click="emit('close')"><Icon name="close" :size="18" /></button>
       </div>
 
       <Transition name="slide" mode="out-in">
         <section :key="current" class="slide" :class="`s-${current}`">
           <template v-if="current === 'intro'">
-            <p class="kicker rise">{{ year ? "Ton année en musique" : "Ton mois en musique" }}</p>
-            <h1 class="giant pop" :class="{ word: !year }">{{ year ? r.period.year : cap(monthName(monthIndex)) }}</h1>
+            <p class="kicker rise">{{ all ? "Toute ton histoire en musique" : year ? "Ton année en musique" : "Ton mois en musique" }}</p>
+            <h1 class="giant pop" :class="{ word: !year }">{{ all ? "Depuis le début" : year ? periodYear : cap(monthName(monthIndex)) }}</h1>
             <p class="lead rise d2">On a écouté avec toi. Voici ce que ta musique raconte {{ subject }}.</p>
             <button v-if="!soundtrack" type="button" class="cta rise d3" @click="playSoundtrack"><Icon name="play" :size="14" /> Avec ta bande-son</button>
             <p v-else class="hint rise">♪ Ta bande-son est lancée</p>
+          </template>
+
+          <template v-else-if="current === 'first' && r.firstListen">
+            <p class="kicker rise">Tout a commencé avec</p>
+            <div class="cover pop"><Artwork :track="firstTrack" :radius="14" eager /></div>
+            <h2 class="big rise d2">{{ r.firstListen.title }}</h2>
+            <p class="lead rise d3">{{ r.firstListen.artist }} · le {{ dayLabel(firstDate) }}<template v-if="all"> {{ firstDate.getFullYear() }}</template>.</p>
+            <p class="note rise d3">Ton tout premier son {{ subject }}.</p>
+          </template>
+
+          <template v-else-if="current === 'guess'">
+            <p class="kicker rise">Petit jeu</p>
+            <h2 class="big pop">Combien de minutes {{ subject }} ?</h2>
+            <div class="guess rise d2">
+              <button
+                v-for="(v, i) in guessChoices"
+                :key="v"
+                type="button"
+                class="guess-btn"
+                :class="{ right: guessed !== null && v === realMinutes, wrong: guessed === v && v !== realMinutes }"
+                :style="{ animationDelay: `${0.4 + i * 0.12}s` }"
+                :disabled="guessed !== null"
+                @click="guess(v)"
+              >
+                {{ v.toLocaleString("fr-FR") }} min
+              </button>
+            </div>
+            <p class="note rise d3" aria-live="polite">{{ guessed === null ? "Touche ta réponse." : guessVerdict }}</p>
           </template>
 
           <template v-else-if="current === 'minutes'">
@@ -229,6 +340,17 @@ async function saveCard() {
             <p class="lead rise d2">{{ formatListening(bestMonth.secs) }} d'écoute.</p>
             <div class="chart rise d3">
               <span v-for="(secs, i) in r.timeline" :key="i" :class="{ hot: i === bestMonth.index }" :style="{ height: `${Math.max(4, (secs / maxTimeline) * 100)}%`, animationDelay: `${0.6 + i * 0.05}s` }" />
+            </div>
+          </template>
+
+          <template v-else-if="current === 'years'">
+            <p class="kicker rise">Ton année la plus musicale</p>
+            <h2 class="big pop">{{ bestYear.year }}</h2>
+            <p class="lead rise d2">{{ formatListening(bestYear.secs) }} d'écoute.</p>
+            <div class="chart years rise d3">
+              <span v-for="(secs, i) in r.timeline" :key="i" :class="{ hot: r.timelineStart + i === bestYear.year }" :style="{ height: `${Math.max(4, (secs / maxTimeline) * 100)}%`, animationDelay: `${0.6 + i * 0.08}s` }">
+                <em>{{ r.timelineStart + i }}</em>
+              </span>
             </div>
           </template>
 
@@ -265,6 +387,18 @@ async function saveCard() {
             </ol>
           </template>
 
+          <template v-else-if="current === 'loyalty'">
+            <p class="kicker rise">Fidèle ou curieux ?</p>
+            <h2 class="big pop">{{ loyaltyTitle }}</h2>
+            <div class="gauge rise d2" role="img" :aria-label="`Tes 5 artistes préférés : ${loyaltyPct} % de ton écoute`">
+              <span class="gauge-track" />
+              <span class="gauge-dot" :style="{ left: `${100 - loyaltyPct}%` }" />
+              <span class="gauge-ends"><b>Fidèle</b><b>Curieux</b></span>
+            </div>
+            <p class="lead rise d3">{{ loyaltyText }}</p>
+            <p class="note rise d3">Tes 5 artistes préférés font {{ loyaltyPct }} % de ton écoute.</p>
+          </template>
+
           <template v-else-if="current === 'track'">
             <p class="kicker rise">Ton morceau n°1</p>
             <div class="cover pop spin-in"><Artwork :track="track(top(r.topTracks))" :radius="14" eager /></div>
@@ -280,6 +414,28 @@ async function saveCard() {
                 <span class="name">{{ t.label }}<small>{{ t.sub }}</small></span>
               </li>
             </ol>
+          </template>
+
+          <template v-else-if="current === 'receipt'">
+            <p class="kicker rise">Ton ticket</p>
+            <div class="receipt pop">
+              <p class="r-head">MUSIC PLAYER</p>
+              <p class="r-sub">{{ r.label.toUpperCase() }} · {{ receiptDate }}</p>
+              <p class="r-rule" />
+              <ol>
+                <li v-for="(t, i) in r.topTracks.slice(0, 6)" :key="t.key" :style="{ animationDelay: `${0.5 + i * 0.15}s` }">
+                  <span class="r-name">{{ t.label }}</span><span class="r-val">{{ t.plays }}× · {{ formatListening(t.secs) }}</span>
+                </li>
+              </ol>
+              <p class="r-rule" />
+              <p class="r-line"><span>Morceaux différents</span><span>{{ r.trackCount.toLocaleString("fr-FR") }}</span></p>
+              <p class="r-line"><span>Artistes</span><span>{{ r.artistCount.toLocaleString("fr-FR") }}</span></p>
+              <p class="r-line total"><span>TOTAL</span><span>{{ formatListening(r.totalSecs) }}</span></p>
+              <p class="r-foot">Merci d'avoir écouté ♪</p>
+            </div>
+            <button type="button" class="cta rise d3" :disabled="savingReceipt" @click="saveReceipt">
+              <Icon name="import" :size="14" /> {{ savingReceipt ? "Préparation…" : "Télécharger mon ticket" }}
+            </button>
           </template>
 
           <template v-else-if="current === 'obsession' && r.obsession">
@@ -319,8 +475,8 @@ async function saveCard() {
               <div class="card-head">
                 <div class="card-cover"><Artwork :track="track(top(r.topTracks))" :radius="12" eager /></div>
                 <div>
-                  <p class="kicker">{{ year ? "Mon année en musique" : "Mon mois en musique" }}</p>
-                  <p class="card-title">{{ year ? r.period.year : cap(r.label) }}</p>
+                  <p class="kicker">{{ all ? "Toute mon histoire en musique" : year ? "Mon année en musique" : "Mon mois en musique" }}</p>
+                  <p class="card-title">{{ all ? "Depuis le début" : year ? periodYear : cap(r.label) }}</p>
                 </div>
               </div>
               <div class="card-cols">
@@ -799,6 +955,173 @@ async function saveCard() {
   opacity: 0;
   transform: translateX(-30px);
 }
+/* Année après année : l'année sous chaque barre. */
+.chart.years {
+  gap: 10px;
+  margin-bottom: 22px;
+}
+.chart.years span {
+  position: relative;
+  max-width: 56px;
+}
+.chart.years em {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+/* Petit jeu : trois réponses en pastilles, la bonne s'allume après le choix. */
+.guess {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 320px;
+}
+.guess-btn {
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-radius: var(--radius-pill);
+  padding: 14px 20px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 18px;
+  font-weight: 800;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  animation: slide-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transition:
+    background 0.2s ease,
+    transform 0.15s ease,
+    opacity 0.2s ease;
+}
+.guess-btn:not(:disabled):active {
+  transform: scale(0.97);
+}
+.guess-btn:disabled:not(.right):not(.wrong) {
+  opacity: 0.45;
+}
+.guess-btn.right {
+  border-color: #fff;
+  background: #fff;
+  color: #111;
+}
+.guess-btn.wrong {
+  border-color: rgba(255, 255, 255, 0.6);
+  background: rgba(0, 0, 0, 0.25);
+  text-decoration: line-through;
+}
+
+/* Fidèle ou curieux : une jauge, le point glisse jusqu'à sa place. */
+.gauge {
+  position: relative;
+  max-width: 420px;
+  height: 64px;
+  margin: 6px 0 4px;
+}
+.gauge-track {
+  position: absolute;
+  inset: 14px 0 auto;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, #fff, rgba(255, 255, 255, 0.25));
+}
+.gauge-dot {
+  position: absolute;
+  top: 5px;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  border: 4px solid #fff;
+  border-radius: 50%;
+  background: var(--c2);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  animation: gauge-in 1.2s cubic-bezier(0.2, 0.9, 0.3, 1.15) 0.5s both;
+}
+.gauge-ends {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  opacity: 0.85;
+}
+@keyframes gauge-in {
+  from {
+    left: 50%;
+    opacity: 0;
+  }
+}
+
+/* Ticket de caisse : papier, police à chasse fixe, lignes imprimées une à une. */
+.receipt {
+  width: min(360px, 100%);
+  padding: 22px 20px 18px;
+  border-radius: 4px;
+  background: #f6f3ea;
+  color: #1c1c1c;
+  font-family: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4);
+  -webkit-mask: radial-gradient(circle 6px at 50% 100%, transparent 98%, #000) 0 0 / 16px 100% repeat-x;
+  mask: radial-gradient(circle 6px at 50% 100%, transparent 98%, #000) 0 0 / 16px 100% repeat-x;
+}
+.receipt p,
+.receipt ol {
+  margin: 0;
+}
+.r-head {
+  text-align: center;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+}
+.r-sub {
+  text-align: center;
+  font-size: 11px;
+  opacity: 0.7;
+}
+.r-rule {
+  margin: 10px 0 !important;
+  border-top: 2px dashed rgba(0, 0, 0, 0.35);
+}
+.receipt ol {
+  padding: 0;
+  list-style: none;
+}
+.receipt li,
+.r-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.receipt li {
+  animation: rise 0.4s ease both;
+}
+.r-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-val {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.r-line.total {
+  margin-top: 6px;
+  font-size: 16px;
+  font-weight: 800;
+}
+.r-foot {
+  margin-top: 12px !important;
+  text-align: center;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bg i,
   .rise,
@@ -806,7 +1129,10 @@ async function saveCard() {
   .spin-in,
   .in,
   .chart span,
-  .clock span {
+  .clock span,
+  .guess-btn,
+  .gauge-dot,
+  .receipt li {
     animation: none;
   }
 }
