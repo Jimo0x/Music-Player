@@ -5,7 +5,7 @@ import Icon from "@/components/Icon.vue";
 import { coverUrl } from "@/lib/covers";
 import { css, paletteFromImage, type Palette } from "@/lib/palette";
 import { formatListening, minutesLabel, monthName, type Ranked, type Recap } from "@/lib/recap";
-import { drawRecapCard } from "@/lib/recapCard";
+import { drawReceiptCard, drawRecapCard } from "@/lib/recapCard";
 import { shareCanvas } from "@/lib/shareCard";
 import { useLibraryStore } from "@/stores/library";
 import { usePlayerStore } from "@/stores/player";
@@ -116,7 +116,7 @@ function loop(now: number) {
   const dt = now - last;
   last = now;
   // La carte finale et le jeu (tant qu'il n'a pas de réponse) attendent la personne.
-  const waiting = current.value === "summary" || (current.value === "guess" && guessed.value === null);
+  const waiting = current.value === "summary" || (current.value === "guess" && guessed.value === null) || savingReceipt.value;
   if (!paused.value && !waiting && !document.hidden) {
     elapsed.value += dt;
     if (elapsed.value >= SLIDE_MS) next();
@@ -255,6 +255,22 @@ async function saveCard() {
     ui.notify(`Enregistrement impossible : ${String(e)}`);
   } finally {
     saving.value = false;
+  }
+}
+
+/** Le ticket en image (enregistré sur ordinateur, feuille de partage sur téléphone). */
+const savingReceipt = ref(false);
+async function saveReceipt() {
+  if (savingReceipt.value) return;
+  savingReceipt.value = true;
+  try {
+    const canvas = await drawReceiptCard(r.value, palette.value, receiptDate);
+    const problem = await shareCanvas(canvas, `Mon ticket ${r.value.label}`);
+    if (problem) ui.notify(problem);
+  } catch (e) {
+    ui.notify(`Enregistrement impossible : ${String(e)}`);
+  } finally {
+    savingReceipt.value = false;
   }
 }
 </script>
@@ -417,6 +433,9 @@ async function saveCard() {
               <p class="r-line total"><span>TOTAL</span><span>{{ formatListening(r.totalSecs) }}</span></p>
               <p class="r-foot">Merci d'avoir écouté ♪</p>
             </div>
+            <button type="button" class="cta rise d3" :disabled="savingReceipt" @click="saveReceipt">
+              <Icon name="import" :size="14" /> {{ savingReceipt ? "Préparation…" : "Télécharger mon ticket" }}
+            </button>
           </template>
 
           <template v-else-if="current === 'obsession' && r.obsession">
