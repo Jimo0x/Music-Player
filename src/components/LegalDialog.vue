@@ -61,7 +61,7 @@ const active = ref<SectionId>("mentions");
           <h3>Partage</h3>
           <p>À proximité : envoi direct sur votre réseau Wi-Fi, non chiffré, après accord de la personne qui reçoit ; votre nom de profil y est visible des autres appareils (vous pouvez le masquer dans Réglages → Partage). À distance, avec un code : le contenu passe par le relais, chiffré de bout en bout, sans y être conservé.</p>
           <h3>Proches</h3>
-          <p>Sur option. Le relais garde votre code d’ami, votre nom, votre photo, votre clé publique, les empreintes des jetons de vos proches et, le temps de les transmettre, vos demandes d’ajout. Ce que vous écoutez (titre, artiste, album) y reste une heure au plus et n’est lisible que par vos proches, si vous le partagez. Les messages sont chiffrés de bout en bout quand les deux appareils sont à jour, et gardés 60 jours pour vos autres appareils. Sur option aussi, votre nom et votre code peuvent être visibles des personnes de votre ville, d’après votre adresse IP (jamais votre position GPS), 10 minutes par annonce.</p>
+          <p>Sur option. Le relais garde votre code d’ami, votre nom, votre photo, votre clé publique, les empreintes des jetons de vos proches et, le temps de les transmettre, vos demandes d’ajout. Ce que vous écoutez (titre, artiste, album) y reste une heure au plus et n’est lisible que par vos proches, si vous le partagez. Les messages sont chiffrés de bout en bout quand les deux appareils sont à jour, et gardés 60 jours pour vos autres appareils. Pour vous prévenir appli fermée, le relais garde aussi le jeton de notification de chaque appareil lié (celui du service Firebase Cloud Messaging de Google) et le transmet à Google avec le nom de l’expéditeur du message ; jamais son contenu. Sur option aussi, votre nom et votre code peuvent être visibles des personnes de votre ville, d’après votre adresse IP (jamais votre position GPS), 10 minutes par annonce.</p>
           <h3>Appareils liés</h3>
           <p>Sur option. Playlists, titres aimés et historique d’écoute sont chiffrés sur vos appareils avant d’être gardés par le relais, qui ne peut pas les lire.</p>
           <h3>« Un avis ? »</h3>
@@ -69,7 +69,7 @@ const active = ref<SectionId>("mentions");
           <h3>Base légale et conservation</h3>
           <p>Votre consentement pour les options ci-dessus, que vous pouvez retirer à tout moment. Un profil inactif pendant un an est effacé. Les pochettes et paroles trouvées restent dans le dossier de l’application, sur votre appareil.</p>
           <h3>Vos droits</h3>
-          <p>Réglages → Appareils liés → « Effacer mes données du relais » supprime aussitôt votre profil et tout ce qui s’y rattache. Pour un avis, ou pour exercer vos droits d’accès, de rectification ou d’effacement, écrivez à l’adresse ci-dessous. Vous pouvez aussi saisir la CNIL (cnil.fr). Cloudflare et les services de paroles peuvent traiter ces données hors de l’Union européenne.</p>
+          <p>Réglages → Appareils liés → « Effacer mes données du relais » supprime aussitôt votre profil et tout ce qui s’y rattache. Pour un avis, ou pour exercer vos droits d’accès, de rectification ou d’effacement, écrivez à l’adresse ci-dessous. Vous pouvez aussi saisir la CNIL (cnil.fr). Cloudflare, Google (notifications) et les services de paroles peuvent traiter ces données hors de l’Union européenne.</p>
           <h3>Responsable de traitement</h3>
           <p>Mahouna — {{ contactEmail }}.</p>
         </div>

@@ -1,5 +1,46 @@
 [
   {
+    "version": "0.16.3",
+    "date": "2026-12-04",
+    "items": [
+      "Proches : la touche retour du téléphone ferme bien la discussion, au lieu de la laisser affichée.",
+      "Proches : touche n'importe où sur la ligne d'un proche pour ouvrir la discussion, comme dans une messagerie.",
+      "Téléphone : plus de barre de défilement qui traversait la barre du haut ; on fait défiler au doigt."
+    ]
+  },
+  {
+    "version": "0.16.2",
+    "date": "2026-12-04",
+    "items": [
+      "Écran verrouillé (Android) : glisser vers le haut ramène l'écran de verrouillage de ton téléphone, où tu déverrouilles comme d'habitude, au lieu d'ouvrir directement l'accueil.",
+      "Écran verrouillé (Android) : un appui sur la pochette ouvre les paroles et la pochette se range dans la barre du haut ; un appui sur la petite pochette la fait grandir en plein écran."
+    ]
+  },
+  {
+    "version": "0.16.1",
+    "date": "2026-12-03",
+    "items": [
+      "Story de ton écoute : ton ticket de caisse se télécharge en image, prêt à partager.",
+      "Démarrage plus léger : les écrans qu'on ouvre moins souvent (Réglages, Apparence, Mon écoute…) ne se chargent qu'au moment où tu les ouvres."
+    ]
+  },
+  {
+    "version": "0.16.0",
+    "date": "2026-12-02",
+    "items": [
+      "Mon écoute : nouvelle période « Depuis le début », pour revoir toute ton histoire en musique, année après année.",
+      "Story de ton écoute : ton tout premier son de la période, un petit jeu pour deviner tes minutes avant de les découvrir, une jauge « fidèle ou curieux » et un ticket de caisse de tes morceaux.",
+      "Application plus légère : la version Android pèse environ 7 Mo de moins à télécharger."
+    ]
+  },
+  {
+    "version": "0.15.1",
+    "date": "2026-12-02",
+    "items": [
+      "Lecture : après une pause, le bouton lecture remet bien la musique en route, même quand le téléphone a coupé le son entre-temps (écouteurs sans fil en veille, par exemple). Avant, il fallait parfois relancer le morceau depuis la liste."
+    ]
+  },
+  {
     "version": "0.15.0",
     "date": "2026-11-28",
     "items": [

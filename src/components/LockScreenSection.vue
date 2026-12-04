@@ -40,7 +40,7 @@ function setEnabled(on: boolean) {
     </label>
     <p class="muted small">
       Quand l'écran s'éteint pendant la lecture, le lecteur s'affiche au réveil par-dessus l'écran verrouillé. Rien d'autre de
-      l'appli n'y est accessible ; glissez vers le haut pour déverrouiller. La notification de lecture reste comme avant.
+      l'appli n'y est accessible ; un appui sur la pochette ouvre les paroles, et glisser vers le haut ramène l'écran de verrouillage du téléphone. La notification de lecture reste comme avant.
     </p>
     <p v-if="enabled && !allowed" class="warn small">
       Android doit permettre à Music Player d'afficher des notifications en plein écran.

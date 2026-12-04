@@ -2216,9 +2216,10 @@ class LookBridge(private val context: Context) {
 // « plein écran » (seul moyen permis par Android 10+ pour ouvrir une activité depuis l'arrière-
 // plan) prépare notre lecteur derrière l'écran noir ; au réveil, il s'affiche par-dessus
 // l'écran verrouillé. Il ne montre que la lecture (pochette, titre, avancement, commandes) :
-// rien d'autre de l'appli n'est accessible sans déverrouiller. Glisser vers le haut demande le
-// déverrouillage au système, puis le lecteur se ferme. La notification de lecture et les
-// commandes d'Android restent comme avant.
+// rien d'autre de l'appli n'est accessible sans déverrouiller. Glisser vers le haut referme le
+// lecteur et laisse l'écran de verrouillage d'Android, où l'on déverrouille comme d'habitude
+// (retour testeurs du 01/12). La notification de lecture et les commandes d'Android restent
+// comme avant.
 fs.writeFileSync(
   path.join(kotlinDir, "LockPlayer.kt"),
   `package ${pkg}
@@ -2402,10 +2403,13 @@ class LockControl(context: Context, private val kind: String) : View(context) {
  * Le lecteur affiché par-dessus l'écran verrouillé, sur le modèle d'Apple Music :
  * - vue « écran verrouillé » : la pochette remplit l'écran (léger mouvement pendant la
  *   lecture), heure et date en haut, panneau translucide en bas (titre, avancement, commandes) ;
- * - un appui sur le panneau ouvre la vue « lecteur » : fond aux couleurs de la pochette, petite
- *   pochette et titre en haut, paroles synchronisées en grand, avancement et commandes en bas.
- *   Glisser vers le bas ou retour revient à la première vue.
- * Glisser vers le haut (ou retour depuis la première vue) demande le déverrouillage.
+ * - un appui sur la pochette ou le panneau ouvre la vue « lecteur » : la pochette rétrécit
+ *   jusqu'à sa place dans la barre du haut, fond aux couleurs de la pochette, paroles
+ *   synchronisées en grand, avancement et commandes en bas. Un appui sur la petite pochette
+ *   (ou glisser vers le bas, ou retour) la fait grandir jusqu'au plein écran, comme dans
+ *   Apple Music.
+ * Glisser vers le haut (ou retour depuis la première vue) referme le lecteur : l'écran de
+ * verrouillage d'Android reprend la main.
  */
 class LockPlayerActivity : Activity() {
   private val main = Handler(Looper.getMainLooper())
@@ -2431,7 +2435,10 @@ class LockPlayerActivity : Activity() {
   private var expanded = false
   private var dragging = false
   private var downY = 0f
+  private var downX = 0f
   private var shownCover: Any? = Unit
+  /** Copie de la pochette qui se déplace entre le plein écran et la barre du lecteur. */
+  private var morph: ImageView? = null
   private var drift: android.animation.ValueAnimator? = null
 
   private val listener: () -> Unit = { main.post { render() } }
@@ -2557,7 +2564,25 @@ class LockPlayerActivity : Activity() {
   }
 
   private fun build(): View {
-    root = FrameLayout(this)
+    // Un glissement vers le haut commencé sur le panneau (ou un bouton) de la vue verrouillée
+    // referme quand même le lecteur : le geste est repris dès qu'il est nettement vertical, sans
+    // gêner les appuis ni la barre d'avancement (horizontale). Dans le lecteur, rien n'est repris :
+    // les paroles défilent librement.
+    root = object : FrameLayout(this) {
+      override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+          MotionEvent.ACTION_DOWN -> {
+            downY = ev.y
+            downX = ev.x
+          }
+          MotionEvent.ACTION_MOVE -> {
+            val dy = downY - ev.y
+            if (!expanded && !dragging && dy > dp(24f) && dy > kotlin.math.abs(downX - ev.x) * 1.5f) return true
+          }
+        }
+        return false
+      }
+    }
     root.setBackgroundColor(0xFF050B1E.toInt())
     // Fonds : pochette nette en plein écran (vue verrouillée), floutée (vue lecteur).
     wallpaper = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
@@ -2623,7 +2648,7 @@ class LockPlayerActivity : Activity() {
     card.addView(transport())
     lockView.addView(card, LinearLayout.LayoutParams(-1, -2))
     lockView.addView(label(12f, 0.65f).apply {
-      text = "Glisser vers le haut pour déverrouiller"
+      text = "Glisser vers le haut pour revenir à l'écran de verrouillage"
       gravity = Gravity.CENTER
     }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14f) })
     root.addView(lockView, FrameLayout.LayoutParams(-1, -1))
@@ -2631,7 +2656,7 @@ class LockPlayerActivity : Activity() {
     // ---- Vue « lecteur » (paroles) ----
     playerView = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
-      visibility = View.GONE
+      visibility = View.INVISIBLE
       alpha = 0f
     }
     val head = LinearLayout(this).apply {
@@ -2639,7 +2664,7 @@ class LockPlayerActivity : Activity() {
       gravity = Gravity.CENTER_VERTICAL
       isClickable = true
       setOnClickListener { expand(false) }
-      contentDescription = "Revenir à l'écran verrouillé"
+      contentDescription = "Agrandir la pochette"
     }
     thumb = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     rounded(thumb, 8f)
@@ -2674,13 +2699,18 @@ class LockPlayerActivity : Activity() {
       }
     }
 
-    // Gestes : vers le haut = déverrouiller ; vers le bas depuis le lecteur = revenir.
+    // Gestes : vers le haut = refermer (écran de verrouillage d'Android) ; vers le bas depuis le
+    // lecteur = revenir ; simple appui sur la grande pochette = ouvrir le lecteur.
     root.setOnTouchListener { _, event ->
       when (event.actionMasked) {
-        MotionEvent.ACTION_DOWN -> downY = event.y
+        MotionEvent.ACTION_DOWN -> {
+          downY = event.y
+          downX = event.x
+        }
         MotionEvent.ACTION_UP -> {
           val dy = downY - event.y
-          if (dy > dp(110f)) unlock() else if (expanded && dy < -dp(110f)) expand(false)
+          val tap = kotlin.math.abs(dy) < dp(12f) && kotlin.math.abs(downX - event.x) < dp(12f)
+          if (dy > dp(110f)) unlock() else if (expanded && dy < -dp(110f)) expand(false) else if (tap && !expanded) expand(true)
         }
       }
       true
@@ -2688,7 +2718,8 @@ class LockPlayerActivity : Activity() {
     return root
   }
 
-  /** Passe d'une vue à l'autre, en fondu. */
+  /** Passe d'une vue à l'autre : fondu, et la pochette se déplace entre le plein écran et sa
+   *  place dans la barre du lecteur (comme dans Apple Music). */
   private fun expand(on: Boolean) {
     if (expanded == on) return
     expanded = on
@@ -2696,29 +2727,86 @@ class LockPlayerActivity : Activity() {
     val hide = if (on) lockView else playerView
     show.visibility = View.VISIBLE
     show.animate().alpha(1f).setDuration(260).start()
-    hide.animate().alpha(0f).setDuration(200).withEndAction { hide.visibility = View.GONE }.start()
+    hide.animate().alpha(0f).setDuration(200).withEndAction { hide.visibility = View.INVISIBLE }.start()
     blurred.animate().alpha(if (on) 1f else 0f).setDuration(300).start()
+    morphCover(on)
     if (on) {
       activeLine = -2
       refreshProgress()
     }
   }
 
-  private fun unlock() {
-    if (!locked()) {
-      finish()
-      return
+  /** Copie de la pochette animée du plein écran vers la petite pochette (lecteur ouvert), ou
+   *  l'inverse. Sans pochette, ou animations coupées dans Android : le fondu suffit. */
+  private fun morphCover(toThumb: Boolean) {
+    val art = shownCover as? android.graphics.Bitmap ?: return
+    if (!android.animation.ValueAnimator.areAnimatorsEnabled() || root.width == 0) return
+    morph?.let { root.removeView(it) }
+    val where = IntArray(2)
+    val origin = IntArray(2)
+    thumb.getLocationInWindow(where)
+    root.getLocationInWindow(origin)
+    val small = android.graphics.RectF(
+      (where[0] - origin[0]).toFloat(),
+      (where[1] - origin[1]).toFloat(),
+      (where[0] - origin[0] + thumb.width).toFloat(),
+      (where[1] - origin[1] + thumb.height).toFloat(),
+    )
+    val big = android.graphics.RectF(0f, 0f, root.width.toFloat(), root.height.toFloat())
+    val from = if (toThumb) big else small
+    val to = if (toThumb) small else big
+    val radiusSmall = dp(8f).toFloat()
+    var radius = if (toThumb) 0f else radiusSmall
+    val ghost = ImageView(this).apply {
+      scaleType = ImageView.ScaleType.CENTER_CROP
+      setImageBitmap(art)
+      outlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+          outline.setRoundRect(0, 0, view.width, view.height, radius)
+        }
+      }
+      clipToOutline = true
     }
-    if (Build.VERSION.SDK_INT >= 26) {
-      getSystemService(KeyguardManager::class.java).requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-        override fun onDismissSucceeded() = finish()
+    // Au-dessus du fond, sous les textes et commandes des deux vues.
+    root.addView(ghost, root.indexOfChild(lockView), FrameLayout.LayoutParams(from.width().toInt(), from.height().toInt()).apply {
+      leftMargin = from.left.toInt()
+      topMargin = from.top.toInt()
+    })
+    morph = ghost
+    thumb.alpha = 0f
+    android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+      duration = 380
+      interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+      addUpdateListener {
+        val t = it.animatedValue as Float
+        val lp = ghost.layoutParams as FrameLayout.LayoutParams
+        lp.leftMargin = (from.left + (to.left - from.left) * t).toInt()
+        lp.topMargin = (from.top + (to.top - from.top) * t).toInt()
+        lp.width = (from.width() + (to.width() - from.width()) * t).toInt()
+        lp.height = (from.height() + (to.height() - from.height()) * t).toInt()
+        radius = if (toThumb) radiusSmall * t else radiusSmall * (1f - t)
+        ghost.layoutParams = lp
+        ghost.invalidateOutline()
+      }
+      addListener(object : android.animation.AnimatorListenerAdapter() {
+        override fun onAnimationEnd(animation: android.animation.Animator) {
+          thumb.alpha = 1f
+          root.removeView(ghost)
+          if (morph === ghost) morph = null
+        }
       })
-    } else {
-      finish()
+      start()
     }
   }
 
-  @Deprecated("Retour : revient à l'écran verrouillé, puis demande le déverrouillage")
+  /** Referme le lecteur : l'écran de verrouillage d'Android reprend la main, et l'on déverrouille
+   *  comme d'habitude (avant : le déverrouillage était demandé tout de suite, ce qui menait
+   *  droit à l'accueil sans code ou avec le visage ; retour testeurs du 01/12). */
+  private fun unlock() {
+    finish()
+  }
+
+  @Deprecated("Retour : revient à la première vue, puis à l'écran de verrouillage d'Android")
   override fun onBackPressed() {
     if (expanded) expand(false) else unlock()
   }

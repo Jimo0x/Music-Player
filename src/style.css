@@ -138,6 +138,18 @@ select option:checked {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+/* Écran tactile (téléphone) : on fait défiler au doigt, comme dans les applis Android ; la barre
+   dessinée en permanence prenait une colonne à droite qui traversait la barre du haut (retour du
+   03/12). Les longues listes gardent leur défilement rapide (FastScroll). */
+@media (pointer: coarse) {
+  ::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
+  * {
+    scrollbar-width: none;
+  }
+}
 
 /* Boutons « pilule » partagés (Lire / Aléatoire…) */
 .pill {

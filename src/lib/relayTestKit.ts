@@ -41,6 +41,8 @@ export class FakeRelay {
       get: (id: string) => this.parcel(id),
     },
   };
+  /** Notifications lancées après la réponse (`state.waitUntil`) : les tests peuvent les attendre. */
+  pending: Promise<unknown>[] = [];
   parcels = new Map<string, { colis: Colis; storage: FakeStorage }>();
   parcel(id: string): Colis {
     let found = this.parcels.get(id);
@@ -56,7 +58,7 @@ export class FakeRelay {
     if (!found) {
       const storage = new FakeStorage();
       this.stores.set(code, storage);
-      found = new Profil({ storage });
+      found = new Profil({ storage, waitUntil: (tache: Promise<unknown>) => void this.pending.push(tache) }, this.env);
       this.profiles.set(code, found);
     }
     return found;

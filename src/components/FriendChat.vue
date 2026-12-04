@@ -66,6 +66,14 @@ watch(
   },
   { immediate: true },
 );
+// Bouton retour d'Android : ferme la discussion (et non la page cachée derrière).
+watch(
+  () => friends.chatWith,
+  (now, before) => {
+    if (now && !before) ui.openOverlay(() => friends.openChat(null));
+    else if (!now && before) ui.dropOverlay();
+  },
+);
 watch(
   () => lines.value.length,
   (n, before) => {

@@ -224,7 +224,18 @@ function relation(code: string): "ami" | "attente" | null {
         <p v-if="!friends.friends.length" class="muted">
           Personne pour l'instant : envoyez votre code, ou ajoutez quelqu'un ci-dessous.
         </p>
-        <div v-for="f in ordered" :key="f.code" class="person">
+        <!-- Toute la ligne ouvre la discussion, comme dans une messagerie (retour du 03/12 : seule la
+             petite icône réagissait). Les boutons de la ligne gardent leur propre action. -->
+        <div
+          v-for="f in ordered"
+          :key="f.code"
+          class="person"
+          role="button"
+          tabindex="0"
+          :aria-label="`Discuter avec ${f.name}`"
+          @click="friends.openChat(f.code)"
+          @keydown.enter.self="friends.openChat(f.code)"
+        >
           <FriendAvatar :name="f.name" :src="f.avatar" :live="statusLine(f).live" />
           <div class="who">
             <strong>{{ f.name }}</strong>
@@ -241,15 +252,15 @@ function relation(code: string): "ami" | "attente" | null {
             type="button"
             class="pill pill-ghost"
             title="Ce morceau est aussi dans votre bibliothèque"
-            @click="player.playTrackNow(inMyLibrary(statusLine(f).status)!.id)"
+            @click.stop="player.playTrackNow(inMyLibrary(statusLine(f).status)!.id)"
           >
             <Icon name="play" :size="14" /> Écouter aussi
           </button>
-          <button type="button" class="icon-btn chat-btn" :aria-label="`Discuter avec ${f.name}`" title="Discuter" @click="friends.openChat(f.code)">
+          <button type="button" class="icon-btn chat-btn" :aria-label="`Discuter avec ${f.name}`" title="Discuter" @click.stop="friends.openChat(f.code)">
             <Icon name="lyrics" :size="17" />
             <span v-if="friends.unread[f.code]" class="unread">{{ friends.unread[f.code] }}</span>
           </button>
-          <button type="button" class="icon-btn" :aria-label="`Retirer ${f.name} de mes proches`" title="Retirer" @click="friends.remove(f.code)">
+          <button type="button" class="icon-btn" :aria-label="`Retirer ${f.name} de mes proches`" title="Retirer" @click.stop="friends.remove(f.code)">
             <Icon name="close" :size="15" />
           </button>
         </div>
@@ -516,6 +527,15 @@ function relation(code: string): "ami" | "attente" | null {
   gap: var(--space-3);
   padding: 10px 8px;
   border-radius: var(--radius);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.person:hover,
+.person:focus-visible {
+  background: rgba(var(--fg-rgb), 0.05);
+}
+.person:active {
+  background: rgba(var(--fg-rgb), 0.08);
 }
 .person + .person {
   border-top: 1px solid var(--separator);

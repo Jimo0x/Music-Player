@@ -68,10 +68,10 @@ export async function drawRecapCard(recap: Recap, palette: Palette | null, cover
   ctx.textBaseline = "alphabetic";
   ctx.font = `700 40px ${FONT}`;
   ctx.globalAlpha = 0.8;
-  ctx.fillText(recap.period.kind === "year" ? "MON ANNÉE EN MUSIQUE" : "MON MOIS EN MUSIQUE", 90, 150);
+  ctx.fillText(recap.period.kind === "all" ? "TOUTE MON HISTOIRE EN MUSIQUE" : recap.period.kind === "year" ? "MON ANNÉE EN MUSIQUE" : "MON MOIS EN MUSIQUE", 90, 150);
   ctx.globalAlpha = 1;
   ctx.font = `900 120px ${FONT}`;
-  ctx.fillText(recap.period.kind === "year" ? String(recap.period.year) : fit(ctx, recap.label.replace(/^./, (c) => c.toUpperCase()), 900), 86, 280);
+  ctx.fillText(recap.period.kind === "all" ? "Depuis le début" : recap.period.kind === "year" ? String(recap.period.year) : fit(ctx, recap.label.replace(/^./, (c) => c.toUpperCase()), 900), 86, 280);
 
   // Pochette du morceau phare, légèrement inclinée.
   const cover = await loadImage(coverUrl);
@@ -149,6 +149,133 @@ export async function drawRecapCard(recap: Recap, palette: Palette | null, cover
   ctx.globalAlpha = 0.9;
   ctx.font = `800 34px ${FONT}`;
   ctx.fillText("Music Player", 90, 1840);
+  ctx.globalAlpha = 1;
+  return canvas;
+}
+
+const MONO = '"JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace';
+
+/**
+ * Ticket de caisse de l'écoute (format story 1080 × 1920) : le même ticket que dans la story,
+ * papier crème au bord déchiré sur le fond aux couleurs de la pochette n°1, à enregistrer ou à
+ * partager.
+ */
+export async function drawReceiptCard(recap: Recap, palette: Palette | null, printedOn: string): Promise<HTMLCanvasElement> {
+  const canvas = document.createElement("canvas");
+  canvas.width = CARD_W;
+  canvas.height = CARD_H;
+  const ctx = canvas.getContext("2d")!;
+  const c1: Rgb = palette?.glow ?? [120, 90, 255];
+  const c2: Rgb = palette?.secondary ?? [255, 80, 160];
+  const base: Rgb = palette?.base ?? [16, 12, 30];
+  ctx.fillStyle = rgb(base);
+  ctx.fillRect(0, 0, CARD_W, CARD_H);
+  for (const [x, y, r, c, a] of [
+    [120, 200, 900, c1, 0.7],
+    [1000, 1700, 900, c2, 0.55],
+  ] as Array<[number, number, number, Rgb, number]>) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, rgb(c, a));
+    g.addColorStop(1, rgb(c, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, CARD_W, CARD_H);
+  }
+
+  const tracks = recap.topTracks.slice(0, 10);
+  const lineH = 58;
+  const paperW = 860;
+  const x0 = (CARD_W - paperW) / 2;
+  const pad = 56;
+  const inner = paperW - pad * 2;
+  // Hauteur : en-tête, lignes des morceaux, totaux, pied.
+  const paperH = 330 + tracks.length * lineH + 300;
+  const y0 = Math.max(120, (CARD_H - paperH) / 2 - 40);
+
+  // Papier, légèrement incliné, avec une ombre ; bord bas déchiré (dents en demi-cercles).
+  ctx.save();
+  ctx.translate(CARD_W / 2, y0 + paperH / 2);
+  ctx.rotate(-0.015);
+  ctx.translate(-CARD_W / 2, -(y0 + paperH / 2));
+  ctx.shadowColor = "rgba(0,0,0,0.45)";
+  ctx.shadowBlur = 60;
+  ctx.shadowOffsetY = 26;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x0 + paperW, y0);
+  ctx.lineTo(x0 + paperW, y0 + paperH);
+  const tooth = 20;
+  for (let x = x0 + paperW; x > x0; x -= tooth * 2) {
+    ctx.arc(x - tooth, y0 + paperH, tooth, 0, Math.PI, true);
+  }
+  ctx.lineTo(x0, y0);
+  ctx.closePath();
+  ctx.fillStyle = "#f6f3ea";
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+
+  const ink = "#1c1c1c";
+  ctx.fillStyle = ink;
+  ctx.textBaseline = "alphabetic";
+  const center = (text: string, y: number) => {
+    ctx.textAlign = "center";
+    ctx.fillText(text, CARD_W / 2, y);
+    ctx.textAlign = "left";
+  };
+  const rule = (y: number) => {
+    ctx.save();
+    ctx.strokeStyle = "rgba(0,0,0,0.4)";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([12, 10]);
+    ctx.beginPath();
+    ctx.moveTo(x0 + pad, y);
+    ctx.lineTo(x0 + paperW - pad, y);
+    ctx.stroke();
+    ctx.restore();
+  };
+  const row = (left: string, right: string, y: number, font: string) => {
+    ctx.font = font;
+    const rightW = ctx.measureText(right).width;
+    ctx.fillText(fit(ctx, left, inner - rightW - 30), x0 + pad, y);
+    ctx.textAlign = "right";
+    ctx.fillText(right, x0 + paperW - pad, y);
+    ctx.textAlign = "left";
+  };
+
+  let y = y0 + 110;
+  ctx.font = `800 52px ${MONO}`;
+  center("M U S I C   P L A Y E R", y);
+  y += 56;
+  ctx.globalAlpha = 0.7;
+  ctx.font = `500 30px ${MONO}`;
+  center(`${recap.label.toUpperCase()} · ${printedOn}`, y);
+  ctx.globalAlpha = 1;
+  y += 50;
+  rule(y);
+  y += 70;
+  tracks.forEach((t) => {
+    row(t.label, `${t.plays}× · ${formatListening(t.secs)}`, y, `500 34px ${MONO}`);
+    y += lineH;
+  });
+  y += 6;
+  rule(y);
+  y += 66;
+  row("Morceaux différents", recap.trackCount.toLocaleString("fr-FR"), y, `500 32px ${MONO}`);
+  y += 52;
+  row("Artistes", recap.artistCount.toLocaleString("fr-FR"), y, `500 32px ${MONO}`);
+  y += 74;
+  row("TOTAL", formatListening(recap.totalSecs), y, `800 46px ${MONO}`);
+  y += 78;
+  ctx.globalAlpha = 0.65;
+  ctx.font = `500 28px ${MONO}`;
+  center("Merci d'avoir écouté ♪", y);
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  // Signature en bas, sur le fond.
+  ctx.fillStyle = "#fff";
+  ctx.globalAlpha = 0.85;
+  ctx.font = `800 34px ${FONT}`;
+  ctx.fillText("Music Player", 90, CARD_H - 80);
   ctx.globalAlpha = 1;
   return canvas;
 }
